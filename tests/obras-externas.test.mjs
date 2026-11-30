@@ -1,0 +1,97 @@
+import assert from "node:assert";
+import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, proponerDesdeTexto, programadoPct } from "../src/lib/obrasCalc.js";
+
+// Costos y precio de venta
+const it = { costo_mo: 10000, costo_material: 5000, cantidad: 100, capitulo: "Pañetes", descripcion: "Pañete" };
+assert.equal(costoUnitario(it, "mano_obra"), 10000);
+assert.equal(costoUnitario(it, "todo_costo"), 15000);
+const aiu = { modalidad: "todo_costo", forma_precio: "aiu", admin_pct: 10, imprev_pct: 5, util_pct: 10, iva_pct: 19 };
+const fin = { ...aiu, forma_precio: "final" };
+assert.equal(precioVenta(it, aiu), 15000);
+assert.equal(precioVenta(it, fin), 18750);
+
+// AIU: IVA solo sobre la utilidad
+const t = totalesSobreBase(1000000, aiu);
+assert.deepEqual([t.admin, t.imprev, t.util, t.iva, t.total], [100000, 50000, 100000, 19000, 1269000]);
+// Precio final: IVA sobre todo
+const tf = totalesSobreBase(1000000, fin);
+assert.deepEqual([tf.iva, tf.total], [190000, 1190000]);
+
+// Cotización completa
+const items = [it, { costo_mo: 2000, costo_material: 0, cantidad: 10, capitulo: "Aseo", descripcion: "Aseo" }];
+const tc = totalesCotizacion(aiu, items);
+assert.equal(tc.directo, 1520000); assert.equal(tc.base, 1520000);
+assert.equal(tc.total, 1520000 * 1.25 + 152000 * 0.19);
+assert.equal(tc.margen, 1520000 * 0.25);
+assert.equal(tc.porCapitulo.length, 2);
+const tcf = totalesCotizacion({ ...fin, modalidad: "mano_obra" }, items);
+assert.equal(tcf.base, 100 * 12500 + 10 * 2500); assert.equal(tcf.directo, 1020000);
+assert.equal(tcf.margen, 1275000 - 1020000);
+
+// Obra: ítems, contrato, avance
+const oi = itemsParaObra(fin, items).map((x, i) => ({ ...x, id: "i" + i }));
+assert.equal(oi[0].precio_unitario, 18750); assert.equal(oi[0].costo_unitario, 15000);
+const obra = { ...aiu, anticipo_pct: 30, retencion_pct: 5, anticipo_recibido_at: "2026-11-01", estado: "en_ejecucion" };
+const oItems = [{ id: "a", descripcion: "Pañete", cantidad: 100, precio_unitario: 15000, costo_unitario: 15000, fecha_inicio: "2026-11-01", fecha_fin: "2026-11-10" },
+                { id: "b", descripcion: "Aseo", cantidad: 10, precio_unitario: 2000, costo_unitario: 2000 }];
+assert.equal(valorContrato(obra, oItems), 1520000 * 1.25 + 152000 * 0.19);
+assert.equal(programadoPct(oItems[0], "2026-11-05"), 50);
+assert.equal(programadoPct(oItems[0], "2026-10-05"), 0);
+const diarios = [{ fecha: "2026-11-03", actividades: [{ item_id: "a", cantidad: 20 }] }, { fecha: "2026-11-05", actividades: [{ item_id: "a", cantidad: 10 }, { item_id: "b", cantidad: 5 }] }];
+const av = avanceObra(oItems, diarios, "2026-11-05");
+assert.equal(av.filas[0].pct, 30); assert.equal(av.filas[0].atrasado, true);
+assert.equal(Math.round(av.fisico * 100) / 100, Math.round(((1500000 * 0.3 + 20000 * 0.5) / 1520000) * 10000) / 100);
+
+// Acta: amortiza el anticipo sin pasarse
+const acta1 = calcularActa(obra, oItems, [{ item_id: "a", cantidad: 30 }], []);
+assert.equal(acta1.base, 450000); assert.equal(acta1.total, 450000 * 1.25 + 45000 * 0.19);
+assert.equal(acta1.amortizacion, Math.round(acta1.total * 0.3)); assert.equal(acta1.retencion, Math.round(acta1.total * 0.05));
+assert.equal(acta1.neto, acta1.total - acta1.amortizacion - acta1.retencion);
+const anticipo = Math.round(valorContrato(obra, oItems) * 0.3);
+const actaFinal = calcularActa(obra, oItems, [{ item_id: "a", cantidad: 70 }, { item_id: "b", cantidad: 10 }], [{ amortizacion: anticipo - 1000 }]);
+assert.equal(actaFinal.amortizacion, 1000);
+const sinAnticipo = calcularActa({ ...obra, anticipo_recibido_at: null }, oItems, [{ item_id: "a", cantidad: 30 }], []);
+assert.equal(sinAnticipo.amortizacion, 0);
+
+// Finanzas
+const actas = [{ estado: "pagada", total: acta1.total, neto: acta1.neto, amortizacion: acta1.amortizacion, retencion: acta1.retencion, items: [{ item_id: "a", cantidad: 30 }] }];
+const gastos = [{ valor: 300000, item_id: "a", tipo: "mano_obra" }, { valor: 50000, tipo: "material" }];
+const f = finanzasObra(obra, oItems, gastos, actas);
+assert.equal(f.costoPresupuestado, 1520000); assert.equal(f.gastado, 350000);
+assert.equal(f.cobrado, acta1.total); assert.equal(f.pagado, acta1.neto + anticipo);
+assert.equal(f.utilidadPresupuestada, f.ingresoSinIva - 1520000);
+assert.equal(f.gastoPorItem.a, 300000);
+
+// Alertas
+const al = alertasObra({ ...obra, fecha_fin: "2026-11-20" }, {
+  items: oItems, diarios, actas: [{ estado: "enviada", items: [{ item_id: "b", cantidad: 8 }] }], gastos: [{ valor: 2000000, item_id: "a" }],
+  rfi: [{ estado: "abierta", numero: 1, fecha_limite: "2026-11-01" }],
+  subcontratos: [{ estado: "activo", subcontratista: "Pañetes JR", poliza_vence: "2026-11-15" }],
+  personal: [{ activo: true, nombre: "Pedro", arl_hasta: "2026-12-31", pila_mes: "2026-08" }, { activo: true, nombre: "Juan", arl_hasta: "2026-10-01" }],
+  reuniones: [{ compromisos: [{ texto: "Enviar planos", fecha: "2026-11-02", hecho: false }] }],
+  pedidos: [{ estado: "solicitado", material: "Cemento" }],
+}, "2026-11-05");
+const tipos = al.map((a) => a.tipo);
+for (const tp of ["rfi", "poliza", "arl", "compromiso", "pedido", "atraso", "cobro", "sobrecosto"]) assert.ok(tipos.includes(tp), "falta alerta " + tp);
+assert.equal(al.filter((a) => a.tipo === "arl").length, 2);
+assert.ok(!tipos.includes("diario"));
+assert.deepEqual(alertasObra({ estado: "terminada" }, {}, "2026-11-05"), []);
+
+// Números y pegado desde Excel
+assert.equal(aNumero("$ 12.500"), 12500); assert.equal(aNumero("12.500,50"), 12500.5); assert.equal(aNumero("12,500.50"), 12500.5);
+assert.equal(aNumero("1.5"), 1.5); assert.equal(aNumero("1,5"), 1.5); assert.equal(aNumero("1.250.000"), 1250000); assert.equal(aNumero(""), null);
+const p = parsePegado("Capítulo\tCódigo\tDescripción\tUnidad\tMO\tMaterial\nPañetes\tPA-9\tPañete fachada\tm²\t$ 18.000\t11.500\n\nX\t\t\tm²\t1\t2\nY\tY1\tSin precio\tm²\t\t");
+assert.equal(p.filas.length, 1); assert.equal(p.filas[0].costo_mo, 18000); assert.equal(p.filas[0].costo_material, 11500);
+assert.equal(p.errores.length, 2);
+assert.equal(parsePegado("Pisos;PE;Piso cerámico;m2;22000;52000").filas[0].costo_material, 52000);
+
+// Proponer desde texto
+const cat = [{ descripcion: "Pañete liso en muros interiores", unidad: "m²", palabras: "pañete revoque muro pared" },
+             { descripcion: "Enchape de muro en baño", unidad: "m²", palabras: "enchape baño ceramica pared" },
+             { descripcion: "Punto eléctrico", unidad: "und", palabras: "toma interruptor" }];
+const prop = proponerDesdeTexto("Remodelación de baño de 3x2: enchapar pared con cerámica y pañetar muros", cat);
+assert.ok(prop.some((x) => x.catalogo.descripcion.startsWith("Enchape")));
+assert.equal(prop.find((x) => x.catalogo.descripcion.startsWith("Enchape")).cantidad, 6);
+assert.ok(!prop.some((x) => x.catalogo.descripcion.startsWith("Punto")));
+assert.ok(prop.some((x) => x.catalogo.descripcion.startsWith("Pañete")));
+console.log("obras-externas: OK");

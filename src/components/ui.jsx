@@ -202,7 +202,7 @@ export function DestinatariosManager({project, destinatarios, onSave, onClose}){
 // Las fotos solo se muestran como miniaturas (70-90px) en toda la app, nunca
 // a tamaño completo — se redimensionan y recomprimen acá para no cargar el
 // formulario ni el PDF con fotos de varios MB de la cámara del celular.
-const comprimirFoto=(file,maxLado=1280,calidad=0.75)=>new Promise(res=>{
+export const comprimirFoto=(file,maxLado=1280,calidad=0.75)=>new Promise(res=>{
   const reader=new FileReader();
   reader.onload=ev=>{
     const img=new Image();

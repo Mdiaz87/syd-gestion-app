@@ -23,6 +23,7 @@ import { Mensajes } from "./components/Mensajes.jsx";
 import { apiMensajes } from "./lib/mensajes.js";
 import { ActualizarDatos } from "./components/ActualizarDatos.jsx";
 import { sincronizarIngenieros } from "./lib/cajas.js";
+import { ObrasExternas, ResumenObrasExternas } from "./components/obras/ObrasExternas.jsx";
 
 // ── APP ───────────────────────────────────────────────────────────────────────
 export default function App(){
@@ -223,9 +224,9 @@ export default function App(){
   // Mensajes internos (2026-11-10): para todos, con los no leídos en la pestaña.
   const tabMensajes = {id:"mensajes",label:noLeidos>0?`💬 Mensajes (${noLeidos})`:"💬 Mensajes"};
   const tabs = [...(usuario.rol==="Directivo"
-    ? [{id:"dashboard",label:"📊 Dashboard"},{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},{id:"informes",label:"📁 Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"destinatarios",label:"📧 Destinatarios"},...(usuario.proyectoAsignado?[]:[{id:"equipo",label:"👥 Equipo"}])]
+    ? [{id:"dashboard",label:"📊 Dashboard"},{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},...(usuario.proyectoAsignado?[]:[{id:"obras",label:"🏗️ Obras externas"}]),{id:"informes",label:"📁 Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"destinatarios",label:"📧 Destinatarios"},...(usuario.proyectoAsignado?[]:[{id:"equipo",label:"👥 Equipo"}])]
     : usuario.rol==="Ingeniero"
-    ? [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},{id:"informes",label:"📁 Ver Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"caja",label:"💵 Mi caja"},{id:"nomina",label:"👷 Novedades de nómina"}]
+    ? [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},{id:"obras",label:"🏗️ Obras externas"},{id:"informes",label:"📁 Ver Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"caja",label:"💵 Mi caja"},{id:"nomina",label:"👷 Novedades de nómina"}]
     : [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"informes",label:"📁 Ver Informes"}]), tabMensajes];
 
   return (
@@ -293,6 +294,7 @@ export default function App(){
           </div>
         )}
         {tab==="dashboard"&&usuario.rol==="Directivo"&&<ResumenAyer reports={reports} proyectosVisibles={proyectosVisibles} usuario={usuario} autoLeer={recienEntro}/>}
+        {tab==="dashboard"&&usuario.rol==="Directivo"&&!usuario.proyectoAsignado&&<ResumenObrasExternas onAbrir={()=>setTab("obras")}/>}
         {tab==="dashboard"&&<Dashboard reports={reports} presupuestos={presupuestos} usuario={usuario} cuentas={cuentasCobro}/>}
       {tab==="informes"&&(
         <div>
@@ -341,6 +343,7 @@ export default function App(){
         </div>
       )}
         {tab==="presupuestos"&&(usuario.rol==="Directivo"||usuario.rol==="Ingeniero")&&<Presupuestos usuario={usuario} cuentas={cuentasCobro} reports={reports} onRefreshCuentas={async()=>setCuentasCobro(await loadCuentasCobro())}/>}
+        {tab==="obras"&&(usuario.rol==="Directivo"||usuario.rol==="Ingeniero")&&!usuario.proyectoAsignado&&<ObrasExternas usuario={usuario} usuarios={usuarios}/>}
         {tab==="plan"&&(usuario.rol==="Directivo"||usuario.rol==="Ingeniero")&&<PlanSemanal reports={reports} usuario={usuario}/>}
         {tab==="nuevo"&&usuario.rol==="Ingeniero"&&!editingReport&&<ResumenAyer reports={reports} proyectosVisibles={usuario.proyectosACargo||proyectosVisibles} usuario={usuario} autoLeer={recienEntro}/>}
         {tab==="nuevo"&&ingCoord&&!editingReport&&(
