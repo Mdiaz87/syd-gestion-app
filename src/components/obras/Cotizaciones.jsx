@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { C, INP, BTN_SM } from "../../lib/constants.js";
-import { guardar, borrar, reemplazarHijos, loadCotizaciones, loadItemsCotizacion, loadClientes, loadCatalogo, nuevaVersionCotizacion, asistenteIA } from "../../lib/obrasApi.js";
-import { totalesCotizacion, itemsParaObra, proponerDesdeTexto, precioVenta } from "../../lib/obrasCalc.js";
+import { guardar, borrar, reemplazarHijos, loadCotizaciones, loadItemsCotizacion, loadClientes, loadCatalogo, nuevaVersionCotizacion, asistenteIA, listar } from "../../lib/obrasApi.js";
+import { totalesCotizacion, itemsParaObra, proponerDesdeTexto, precioVenta, totalesOC } from "../../lib/obrasCalc.js";
 import { htmlCotizacion, descargarPDF } from "../../lib/obrasPdf.js";
 import { Modal, Campo, Pill, Kpi, btnPrimario, btnSec, $, n, UNIDADES_OE } from "./comunes.jsx";
 
@@ -166,6 +166,14 @@ function Editor({ cot: cot0, clientes, setClientes, catalogo, usuario, onVolver,
     if (obra) {
       const ok = await reemplazarHijos("oe_obra_items", "obra_id", obra.id, itemsParaObra(cot, items));
       await guardar("oe_cotizaciones", { id: cot.id, obra_id: obra.id });
+      // Sin OC aprobada por el cliente no se trabaja: queda lista en borrador
+      // con todo el presupuesto para que el ingeniero la revise y la envíe.
+      const its = ok ? await listar("oe_obra_items", { filtro: { obra_id: obra.id }, orden: "orden" }) : null;
+      if (its?.length) {
+        const lineas = its.map((it) => ({ item_id: it.id, descripcion: it.descripcion, unidad: it.unidad, cantidad: +it.cantidad || 0, precio_unitario: +it.precio_unitario || 0 })).filter((x) => x.cantidad > 0);
+        const t = totalesOC(obra, lineas);
+        await guardar("oe_ordenes_compra", { obra_id: obra.id, numero: 1, descripcion: `Ejecución según cotización ${numeroCot(cot)}`, items: lineas, base: t.base, total: t.total });
+      }
       setOcupado(false); onCambio();
       if (ok) onIrObra(obra.id);
       return;
@@ -294,7 +302,7 @@ function Editor({ cot: cot0, clientes, setClientes, catalogo, usuario, onVolver,
           <button onClick={() => { const m = prompt("¿Por qué se perdió? (precio, tiempo, el cliente desistió...)"); if (m !== null) cambiarEstado("perdida", { motivo_perdida: m || null }); }} disabled={ocupado} style={btnSec(C.danger)}>Se perdió</button>
           <button onClick={() => cambiarEstado("aprobada")} disabled={ocupado} style={btnPrimario(!ocupado, C.green)}>🎉 La ganamos</button>
         </>}
-        {cot.estado === "aprobada" && !cot.obra_id && <button onClick={() => { if (confirm("Se crea la obra con estas actividades, cantidades y precios como presupuesto. ¿Seguir?")) crearObra(); }} disabled={ocupado} style={btnPrimario(!ocupado, C.green)}>🏗️ Crear la obra</button>}
+        {cot.estado === "aprobada" && !cot.obra_id && <button onClick={() => { if (confirm("Se crea la obra con estas actividades, cantidades y precios como presupuesto, y la orden de compra en borrador para que el cliente la apruebe. ¿Seguir?")) crearObra(); }} disabled={ocupado} style={btnPrimario(!ocupado, C.green)}>🏗️ Crear la obra</button>}
         {cot.obra_id && <button onClick={() => onIrObra(cot.obra_id)} style={btnPrimario(true, C.green)}>Ver la obra →</button>}
       </div>
 

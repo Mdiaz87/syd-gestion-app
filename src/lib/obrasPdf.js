@@ -138,3 +138,31 @@ export async function descargarPDF(html, nombre) {
     }).from(cont).save();
   } finally { document.body.removeChild(wrapper); }
 }
+
+// ── ORDEN DE COMPRA (para que el cliente la firme o la revise) ────────────────
+export function htmlOrdenCompra(obra, cliente, oc) {
+  const aiu = obra.forma_precio === "aiu";
+  const base = +oc.base || 0;
+  const adm = aiu ? Math.round(base * obra.admin_pct / 100) : 0, imp = aiu ? Math.round(base * obra.imprev_pct / 100) : 0, uti = aiu ? Math.round(base * obra.util_pct / 100) : 0;
+  const iva = (+oc.total || 0) - base - adm - imp - uti;
+  const filas = (oc.items || []).map((x, i) => `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(x.descripcion)}</td><td style="${td};text-align:center">${esc(x.unidad)}</td><td style="${td};text-align:right">${cant(x.cantidad)}</td><td style="${td};text-align:right">${pesos(x.precio_unitario)}</td><td style="${td};text-align:right">${pesos(x.cantidad * x.precio_unitario)}</td></tr>`).join("");
+  const totales = filaTotal(aiu ? "Costo directo" : "Subtotal", base)
+    + (aiu ? filaTotal(`Administración (${obra.admin_pct}%)`, adm) + filaTotal(`Imprevistos (${obra.imprev_pct}%)`, imp) + filaTotal(`Utilidad (${obra.util_pct}%)`, uti) : "")
+    + (iva ? filaTotal(aiu ? `IVA ${obra.iva_pct}% sobre la utilidad` : `IVA (${obra.iva_pct}%)`, iva) : "")
+    + filaTotal("VALOR DE LA ORDEN", oc.total, true);
+  const aprobacion = oc.estado === "aprobada"
+    ? `<div style="margin-top:16px;padding:10px;border:1px solid #4bb86a;border-radius:6px;color:#1f6b3a"><b>APROBADA</b> por ${esc(oc.aprobado_por_nombre)}${oc.aprobado_por_documento ? ` (doc. ${esc(oc.aprobado_por_documento)})` : ""}${oc.aprobado_por_cargo ? `, ${esc(oc.aprobado_por_cargo)}` : ""} el ${fechaLarga(oc.aprobado_at)} ${oc.aprobado_medio === "enlace" ? "por el enlace de aprobación" : "con soporte firmado"}.</div>`
+    : `<div style="margin-top:44px;display:flex;justify-content:space-between;font-size:11px">
+    <div style="border-top:1px solid #1a2540;padding-top:4px;width:220px">Elaboró<br/>${EMPRESA.nombre}</div>
+    <div style="border-top:1px solid #1a2540;padding-top:4px;width:220px">Aprueba el cliente<br/>Nombre, documento y firma</div></div>`;
+  const cuerpo = `
+  <table style="width:100%;margin-bottom:14px;font-size:11.5px"><tr>
+    <td><b>Cliente:</b> ${esc(cliente?.nombre || "—")}${cliente?.nit ? ` · NIT ${esc(cliente.nit)}` : ""}<br/><b>Obra:</b> ${esc(obra.nombre)}${obra.direccion ? ` · ${esc(obra.direccion)}` : ""}</td>
+    <td style="text-align:right"><b>Fecha:</b> ${fechaLarga(oc.fecha)}${oc.numero_cliente ? `<br/><b>OC del cliente:</b> ${esc(oc.numero_cliente)}` : ""}</td></tr></table>
+  ${oc.descripcion ? `<div style="margin-bottom:10px">${esc(oc.descripcion)}</div>` : ""}
+  <table style="width:100%;border-collapse:collapse"><thead><tr><th style="${th}">#</th><th style="${th}">Actividad</th><th style="${th};text-align:center">Und</th><th style="${th};text-align:right">Cantidad</th><th style="${th};text-align:right">Vr. unitario</th><th style="${th};text-align:right">Valor</th></tr></thead><tbody>${filas}</tbody></table>
+  <table style="margin-left:auto;margin-top:10px;border-collapse:collapse">${totales}</table>
+  <div style="margin-top:12px;color:#4a5a78;font-size:11px">Con la aprobación de esta orden de compra el cliente autoriza a ${EMPRESA.nombre} a ejecutar las actividades y cantidades descritas, a los precios indicados. Lo que no esté en una orden de compra aprobada no se ejecuta.</div>
+  ${aprobacion}`;
+  return marco("ORDEN DE COMPRA", `N.º ${oc.numero} · ${esc(obra.nombre)}`, cuerpo);
+}

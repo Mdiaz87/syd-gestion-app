@@ -81,7 +81,7 @@ export const loadObras = () => listar("oe_obras", { orden: "created_at", asc: fa
 // Todo lo de una obra de una vez.
 export async function loadObraCompleta(obraId) {
   const f = { filtro: { obra_id: obraId } };
-  const [items, diarios, subcontratos, pedidos, gastos, ordenes, actas, rfi, reuniones, sst, personal] = await Promise.all([
+  const [items, diarios, subcontratos, pedidos, gastos, ordenes, actas, rfi, reuniones, sst, personal, compras] = await Promise.all([
     listar("oe_obra_items", { ...f, orden: "orden" }),
     listar("oe_diarios", { ...f, orden: "fecha", asc: false }),
     listar("oe_subcontratos", f),
@@ -93,8 +93,9 @@ export async function loadObraCompleta(obraId) {
     listar("oe_actas_reunion", { ...f, orden: "fecha", asc: false }),
     listar("oe_sst", { ...f, orden: "fecha", asc: false }),
     listar("oe_personal", { ...f, orden: "nombre" }),
+    listar("oe_ordenes_compra", { ...f, orden: "numero" }),
   ]);
-  return { items, diarios, subcontratos, pedidos, gastos, ordenes, actas, rfi, reuniones, sst, personal };
+  return { items, diarios, subcontratos, pedidos, gastos, ordenes, actas, rfi, reuniones, sst, personal, compras };
 }
 
 // Datos de todas las obras activas, para el panel y las alertas.
@@ -104,14 +105,23 @@ export async function loadResumenObras() {
   const ids = obras.map((o) => o.id);
   if (!ids.length) return { obras, porObra: {} };
   const f = { filtro: { obra_id: ids }, orden: null };
-  const [items, diarios, subcontratos, pedidos, gastos, actas, rfi, reuniones, personal] = await Promise.all(
-    ["oe_obra_items", "oe_diarios", "oe_subcontratos", "oe_pedidos", "oe_gastos", "oe_actas_cobro", "oe_rfi", "oe_actas_reunion", "oe_personal"].map((t) => listar(t, f)));
+  const [items, diarios, subcontratos, pedidos, gastos, actas, rfi, reuniones, personal, compras] = await Promise.all(
+    ["oe_obra_items", "oe_diarios", "oe_subcontratos", "oe_pedidos", "oe_gastos", "oe_actas_cobro", "oe_rfi", "oe_actas_reunion", "oe_personal", "oe_ordenes_compra"].map((t) => listar(t, f)));
   const porObra = Object.fromEntries(ids.map((id) => [id, {}]));
   const repartir = (clave, filas) => (filas || []).forEach((x) => { (porObra[x.obra_id][clave] = porObra[x.obra_id][clave] || []).push(x); });
   repartir("items", items); repartir("diarios", diarios); repartir("subcontratos", subcontratos); repartir("pedidos", pedidos);
-  repartir("gastos", gastos); repartir("actas", actas); repartir("rfi", rfi); repartir("reuniones", reuniones); repartir("personal", personal);
+  repartir("gastos", gastos); repartir("actas", actas); repartir("rfi", rfi); repartir("reuniones", reuniones); repartir("personal", personal); repartir("compras", compras);
   return { obras, porObra };
 }
+
+// ── ÓRDENES DE COMPRA ─────────────────────────────────────────────────────────
+// "Enviar al cliente": la base genera el enlace único (vence en 30 días).
+export async function enviarOC(id) {
+  const { data, error } = await supabase.rpc("oe_oc_enviar", { p_id: id });
+  if (error) { aviso("Error enviando la orden de compra:", error); return null; }
+  return data;
+}
+export const enlaceOC = (token) => `${window.location.origin}/?oc=${token}`;
 
 // ── ASISTENTE (IA) ────────────────────────────────────────────────────────────
 // Si la función con Claude está configurada, la usa; si no, devuelve null y la

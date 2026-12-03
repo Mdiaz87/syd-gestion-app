@@ -76,7 +76,7 @@ export function Campo({ c, valor, onChange }) {
 
 // Lista genérica con formulario: la usan subcontratistas, pedidos, gastos,
 // consultas técnicas, seguridad, personal y clientes.
-export function Registros({ titulo, ayuda, campos, filas, columnas, nuevo = {}, onGuardar, onBorrar, acciones, puedeEditar = () => true, vacio = "Todavía no hay registros." }) {
+export function Registros({ titulo, ayuda, campos, filas, columnas, nuevo = {}, onGuardar, onBorrar, acciones, puedeEditar = () => true, vacio = "Todavía no hay registros.", bloqueado = null }) {
   const [editando, setEditando] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const guardar = async () => {
@@ -94,7 +94,7 @@ export function Registros({ titulo, ayuda, campos, filas, columnas, nuevo = {}, 
           <div style={{ color: C.blue, fontWeight: 800, fontSize: 15 }}>{titulo}</div>
           {ayuda && <div style={{ color: C.muted, fontSize: 12 }}>{ayuda}</div>}
         </div>
-        <button onClick={() => setEditando({ ...nuevo })} style={btnPrimario()}>+ Agregar</button>
+        {bloqueado ? <span style={{ color: C.danger, fontSize: 12, fontWeight: 700 }}>🔒 {bloqueado}</span> : <button onClick={() => setEditando({ ...nuevo })} style={btnPrimario()}>+ Agregar</button>}
       </div>
       {!filas?.length ? <div style={{ color: C.muted, fontSize: 13, padding: "10px 0" }}>{vacio}</div> : (
         <div style={{ overflowX: "auto" }}>

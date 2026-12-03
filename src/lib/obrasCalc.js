@@ -152,9 +152,40 @@ export function finanzasObra(obra, items, gastos, actas) {
 const sumarDias = (iso, d) => { const x = new Date(`${iso}T00:00:00`); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
 const mesAnterior = (hoy) => { const [y, m] = hoy.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 
+// ── ÓRDENES DE COMPRA DEL CLIENTE ─────────────────────────────────────────────
+// Sin una OC aprobada por el cliente no se trabaja (lo hace cumplir la base de
+// datos). Cantidad autorizada por actividad = suma de las OC aprobadas.
+export function autorizadoPorItem(compras = []) {
+  const a = {};
+  compras.filter((o) => o.estado === "aprobada").forEach((o) => (o.items || []).forEach((x) => { a[x.item_id] = (a[x.item_id] || 0) + n(x.cantidad); }));
+  return a;
+}
+export const tieneOC = (compras = []) => compras.some((o) => o.estado === "aprobada");
+
+// Lo que falta por cubrir con OC (cantidad del presupuesto menos lo que ya
+// está en OC aprobadas o en trámite), para proponer la siguiente OC.
+export function pendientePorOC(items, compras = []) {
+  const cubierto = {};
+  compras.filter((o) => ["borrador", "enviada", "aprobada"].includes(o.estado))
+    .forEach((o) => (o.items || []).forEach((x) => { cubierto[x.item_id] = (cubierto[x.item_id] || 0) + n(x.cantidad); }));
+  return items.map((it) => ({ item: it, cantidad: Math.max(0, Math.round((n(it.cantidad) - (cubierto[it.id] || 0)) * 100) / 100) })).filter((x) => x.cantidad > 0);
+}
+
+// Totales de una OC con las condiciones de la obra.
+export function totalesOC(obra, lineas) {
+  return totalesSobreBase(lineas.reduce((s, x) => s + n(x.cantidad) * n(x.precio_unitario), 0), obra);
+}
+
 export function alertasObra(obra, ctx, hoy) {
   const a = [];
-  const { items = [], diarios = [], rfi = [], subcontratos = [], personal = [], reuniones = [], pedidos = [], actas = [], gastos = [] } = ctx;
+  const { items = [], diarios = [], rfi = [], subcontratos = [], personal = [], reuniones = [], pedidos = [], actas = [], gastos = [], compras = [] } = ctx;
+  const enviadas = compras.filter((o) => o.estado === "enviada");
+  if (!tieneOC(compras) && !["terminada", "liquidada"].includes(obra.estado)) {
+    a.push({ nivel: "alta", tipo: "oc", texto: enviadas.length ? `Orden de compra enviada al cliente, sin aprobar: no se puede trabajar` : "Sin orden de compra aprobada por el cliente: no se puede trabajar" });
+  }
+  const aut = autorizadoPorItem(compras);
+  const sinOC = items.filter((it) => n(it.cantidad) > (aut[it.id] || 0) + 1e-9);
+  if (tieneOC(compras) && sinOC.length) a.push({ nivel: "media", tipo: "oc", texto: `${sinOC.length} actividad(es) sin orden de compra por toda su cantidad: ${sinOC.slice(0, 3).map((x) => x.descripcion).join(", ")}${sinOC.length > 3 ? "…" : ""}` });
   if (!["en_ejecucion", "suspendida"].includes(obra.estado)) {
     if (obra.estado === "por_iniciar" && obra.fecha_inicio && obra.fecha_inicio < hoy) a.push({ nivel: "media", tipo: "inicio", texto: `Debía iniciar el ${obra.fecha_inicio} y sigue "por iniciar"` });
     return a;

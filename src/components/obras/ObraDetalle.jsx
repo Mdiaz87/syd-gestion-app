@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { C, INP, BTN_SM } from "../../lib/constants.js";
-import { guardar, borrar, insertarVarios, loadObraCompleta, loadClientes, asistenteIA } from "../../lib/obrasApi.js";
-import { avanceObra, finanzasObra, alertasObra, calcularActa, ejecutadoPorItem, cobradoPorItem, valorContrato, valorAnticipo } from "../../lib/obrasCalc.js";
-import { htmlActa, htmlInformeCliente, descargarPDF } from "../../lib/obrasPdf.js";
+import { guardar, borrar, insertarVarios, loadObraCompleta, loadClientes, asistenteIA, enviarOC, enlaceOC } from "../../lib/obrasApi.js";
+import { avanceObra, finanzasObra, alertasObra, calcularActa, ejecutadoPorItem, cobradoPorItem, valorContrato, valorAnticipo, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC } from "../../lib/obrasCalc.js";
+import { htmlActa, htmlInformeCliente, htmlOrdenCompra, descargarPDF } from "../../lib/obrasPdf.js";
 import { comprimirFoto } from "../ui.jsx";
 import { Modal, Campo, Registros, Pill, Kpi, Alertas, SubTabs, btnPrimario, btnSec, $, n, pct, hoyCol, UNIDADES_OE } from "./comunes.jsx";
 
@@ -155,7 +155,8 @@ function Cronograma({ obra, d, recargar }) {
 }
 
 // ── DIARIO DE OBRA ────────────────────────────────────────────────────────────
-function Diario({ obra, d, recargar }) {
+function Diario({ obra, d, recargar, autorizado = {}, bloqueo = null }) {
+  const ejTotal = ejecutadoPorItem(d.diarios);
   const [edit, setEdit] = useState(null);
   const porId = Object.fromEntries(d.items.map((x) => [x.id, x]));
   const nuevo = () => setEdit({ obra_id: obra.id, fecha: hoyCol(), clima: "Soleado", personal: "", actividades: [{ item_id: "", cantidad: "", nota: "" }], novedades: "", fotos: [] });
@@ -176,7 +177,7 @@ function Diario({ obra, d, recargar }) {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <div style={{ color: C.muted, fontSize: 12.5 }}>Lo que se hizo cada día, con cantidades: de aquí sale el avance de la obra y lo que se puede cobrar.</div>
-        <button onClick={nuevo} style={btnPrimario()}>+ Diario de hoy</button>
+        {bloqueo ? <span style={{ color: C.danger, fontSize: 12, fontWeight: 700 }}>🔒 {bloqueo}</span> : <button onClick={nuevo} style={btnPrimario()}>+ Diario de hoy</button>}
       </div>
       {!d.diarios.length && <div style={{ color: C.muted, fontSize: 13 }}>Todavía no hay diarios.</div>}
       {d.diarios.map((x) => (
@@ -200,11 +201,12 @@ function Diario({ obra, d, recargar }) {
             <Campo c={{ label: "Personal en obra", tipo: "number" }} valor={edit.personal} onChange={(v) => setEdit((e) => ({ ...e, personal: v }))} />
           </div>
           <div style={{ color: C.blue, fontWeight: 700, margin: "12px 0 6px" }}>Actividades ejecutadas hoy</div>
+          <div style={{ color: C.muted, fontSize: 11.5, marginBottom: 6 }}>Solo salen las actividades con orden de compra aprobada; no se puede pasar de la cantidad que aprobó el cliente.</div>
           {edit.actividades.map((a, i) => (
             <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(200px,2fr) 110px minmax(140px,1fr) 30px", gap: 6, marginBottom: 5 }}>
               <select style={INP} value={a.item_id} onChange={(e) => setAct(i, "item_id", e.target.value)}>
                 <option value="">Escoge la actividad...</option>
-                {d.items.map((x) => <option key={x.id} value={x.id}>{x.descripcion} ({x.unidad})</option>)}
+                {d.items.filter((x) => (autorizado[x.id] || 0) > 0 || x.id === a.item_id).map((x) => <option key={x.id} value={x.id}>{x.descripcion} ({x.unidad}) · OC {autorizado[x.id] || 0}, van {ejTotal[x.id] || 0}</option>)}
               </select>
               <input style={INP} type="number" min="0" step="any" placeholder={`Cantidad ${porId[a.item_id]?.unidad || ""}`} value={a.cantidad} onChange={(e) => setAct(i, "cantidad", e.target.value)} />
               <input style={INP} placeholder="Nota (opcional)" value={a.nota || ""} onChange={(e) => setAct(i, "nota", e.target.value)} />
@@ -227,6 +229,184 @@ function Diario({ obra, d, recargar }) {
   );
 }
 
+// ── ÓRDENES DE COMPRA DEL CLIENTE ─────────────────────────────────────────────
+const ESTADOS_OC = { borrador: ["Borrador", C.muted], enviada: ["Esperando aprobación del cliente", C.warn], aprobada: ["Aprobada por el cliente", C.green], rechazada: ["Rechazada por el cliente", C.danger], anulada: ["Anulada", C.danger] };
+
+function OrdenesCompra({ obra, d, cliente, esDirectivo, recargar }) {
+  const [edit, setEdit] = useState(null);
+  const [registro, setRegistro] = useState(null);
+  const [enlace, setEnlace] = useState(null);
+  const porId = Object.fromEntries(d.items.map((x) => [x.id, x]));
+  const aut = autorizadoPorItem(d.compras);
+  const ej = ejecutadoPorItem(d.diarios);
+  const siguiente = (d.compras.reduce((m, o) => Math.max(m, o.numero), 0) || 0) + 1;
+  const nueva = () => {
+    const pend = pendientePorOC(d.items, d.compras);
+    if (!pend.length) { alert("Todas las actividades ya están cubiertas por órdenes de compra (aprobadas o en trámite)."); return; }
+    setEdit({ obra_id: obra.id, numero: siguiente, numero_cliente: "", fecha: hoyCol(), descripcion: d.compras.length ? "" : `Ejecución de la obra ${obra.nombre}`,
+      lineas: pend.map((p) => ({ item_id: p.item.id, sel: true, cantidad: p.cantidad })) });
+  };
+  const editar = (oc) => setEdit({ ...oc, lineas: d.items.map((it) => { const x = (oc.items || []).find((y) => y.item_id === it.id); return { item_id: it.id, sel: !!x, cantidad: x ? x.cantidad : "" }; }) });
+  const lineasOC = (e) => e.lineas.filter((l) => l.sel && n(l.cantidad) > 0 && porId[l.item_id]).map((l) => {
+    const it = porId[l.item_id];
+    return { item_id: it.id, descripcion: it.descripcion, unidad: it.unidad, cantidad: n(l.cantidad), precio_unitario: n(it.precio_unitario) };
+  });
+  const guardarOC = async () => {
+    const items = lineasOC(edit);
+    if (!items.length) { alert("Escoge al menos una actividad con su cantidad."); return; }
+    const t = totalesOC(obra, items);
+    const { lineas, ...resto } = edit;
+    if (await guardar("oe_ordenes_compra", { ...resto, numero: n(resto.numero) || siguiente, numero_cliente: resto.numero_cliente || null, items, base: t.base, total: t.total })) { setEdit(null); recargar(); }
+  };
+  const enviar = async (oc) => {
+    if (!confirm(`Se genera el enlace para que el cliente revise y apruebe la OC ${oc.numero}. Después de enviada ya no se puede modificar. ¿Seguir?`)) return;
+    const token = await enviarOC(oc.id);
+    if (token) { setEnlace({ oc: { ...oc, estado: "enviada" }, url: enlaceOC(token) }); recargar(); }
+  };
+  const mensaje = (oc, url) => `Hola${cliente?.contacto ? ` ${cliente.contacto}` : cliente?.nombre ? ` ${cliente.nombre}` : ""}. Le enviamos la orden de compra N.º ${oc.numero} de la obra ${obra.nombre}, por ${$(oc.total)}. Por favor revísela y apruébela en este enlace: ${url}\nHasta que la orden de compra esté aprobada no podemos iniciar los trabajos.\nSYD Inversiones`;
+  const pdf = async (oc) => { try { await descargarPDF(htmlOrdenCompra(obra, cliente, oc), `Orden de compra ${oc.numero} - ${obra.nombre}.pdf`.replace(/[\\/:*?"<>|]/g, "-")); } catch (e) { alert("No se pudo generar el PDF: " + e.message); } };
+  const anular = async (oc) => {
+    const motivo = prompt(`¿Por qué se anula la OC ${oc.numero}? Las actividades que cubría quedan sin autorización.`);
+    if (!motivo?.trim()) return;
+    if (await guardar("oe_ordenes_compra", { id: oc.id, estado: "anulada", anulada_motivo: motivo.trim() })) recargar();
+  };
+  const subirSoporte = async (file) => { if (!file) return; const url = await comprimirFoto(file, 1400, 0.75); setRegistro((r) => ({ ...r, soporte_url: url })); };
+  const guardarRegistro = async () => {
+    const r = registro;
+    if (!r.aprobado_por_nombre?.trim()) { alert("Falta el nombre de quien aprobó por el cliente."); return; }
+    if (!r.soporte_url?.trim()) { alert("Adjunta el soporte: foto de la OC firmada o enlace al correo / PDF del cliente."); return; }
+    if (r.estado === "rechazada" && !r.motivo_rechazo?.trim()) { alert("Escribe el motivo del rechazo."); return; }
+    if (await guardar("oe_ordenes_compra", { id: r.id, estado: r.estado, aprobado_por_nombre: r.aprobado_por_nombre.trim(), aprobado_por_documento: r.aprobado_por_documento || null, aprobado_por_cargo: r.aprobado_por_cargo || null, soporte_url: r.soporte_url.trim(), motivo_rechazo: r.estado === "rechazada" ? r.motivo_rechazo.trim() : null })) { setRegistro(null); recargar(); }
+  };
+  const tot = edit ? totalesOC(obra, lineasOC(edit)) : null;
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 10, flexWrap: "wrap" }}>
+        <div style={{ color: C.muted, fontSize: 12.5, maxWidth: 720 }}>
+          Nada se ejecuta sin una <b>orden de compra aprobada por el cliente</b>. Arma la OC con las actividades y cantidades, envíale el enlace al cliente para que la apruebe (o, si la firmó en papel o mandó su propia OC, un Directivo la registra con el soporte). Mientras no esté aprobada, la app no deja iniciar la obra ni registrar diarios, pedidos, gastos ni subcontratos, y en el diario no se puede pasar de la cantidad aprobada.
+        </div>
+        <button onClick={nueva} style={btnPrimario()}>+ Orden de compra</button>
+      </div>
+
+      <div style={{ ...card, padding: 10, overflowX: "auto" }}>
+        <div style={{ color: C.blue, fontWeight: 800, marginBottom: 6 }}>Lo que el cliente ha autorizado</div>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, minWidth: 620 }}>
+          <thead><tr style={{ color: C.muted, fontSize: 11 }}><th style={{ textAlign: "left" }}>Actividad</th><th>Und</th><th style={{ textAlign: "right" }}>Presupuesto</th><th style={{ textAlign: "right" }}>Autorizado (OC aprobadas)</th><th style={{ textAlign: "right" }}>Ejecutado</th><th /></tr></thead>
+          <tbody>{d.items.map((it) => {
+            const a = aut[it.id] || 0, e = ej[it.id] || 0;
+            return (
+              <tr key={it.id} style={{ borderTop: `1px solid ${C.border}` }}>
+                <td style={{ padding: 4 }}>{it.descripcion}</td><td style={{ textAlign: "center" }}>{it.unidad}</td>
+                <td style={{ textAlign: "right" }}>{it.cantidad}</td>
+                <td style={{ textAlign: "right", fontWeight: 700, color: a <= 0 ? C.danger : a + 1e-9 < n(it.cantidad) ? C.warn : C.green }}>{a}</td>
+                <td style={{ textAlign: "right" }}>{e}</td>
+                <td style={{ textAlign: "right" }}>{a <= 0 ? <Pill texto="🔒 sin OC" color={C.danger} /> : e >= a - 1e-9 ? <Pill texto="tope de la OC" color={C.warn} /> : <Pill texto="autorizada" color={C.green} />}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </div>
+
+      {!d.compras.length && <div style={{ color: C.muted, fontSize: 13 }}>Todavía no hay órdenes de compra.</div>}
+      {[...d.compras].reverse().map((oc) => {
+        const [lbl, col] = ESTADOS_OC[oc.estado];
+        return (
+          <div key={oc.id} style={{ ...card, padding: 12, borderColor: oc.estado === "aprobada" ? C.green + "66" : C.border }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+              <div><b style={{ color: C.blue }}>OC {oc.numero}</b>{oc.numero_cliente ? <span style={{ color: C.muted }}> · OC del cliente {oc.numero_cliente}</span> : ""} · {fecha(oc.fecha)} <Pill texto={lbl} color={col} /></div>
+              <b>{$(oc.total)}</b>
+            </div>
+            {oc.descripcion && <div style={{ fontSize: 12.5, color: C.muted }}>{oc.descripcion}</div>}
+            {(oc.items || []).map((x, i) => <div key={i} style={{ fontSize: 12.5 }}>• {x.descripcion}: {x.cantidad} {x.unidad} × {$(x.precio_unitario)}</div>)}
+            {["aprobada", "rechazada"].includes(oc.estado) && (
+              <div style={{ fontSize: 12, marginTop: 6, color: oc.estado === "aprobada" ? C.green : C.danger }}>
+                {oc.estado === "aprobada" ? "✅ Aprobó" : "❌ Rechazó"}: <b>{oc.aprobado_por_nombre}</b>{oc.aprobado_por_documento ? ` (doc. ${oc.aprobado_por_documento})` : ""}{oc.aprobado_por_cargo ? `, ${oc.aprobado_por_cargo}` : ""} · {fecha(oc.aprobado_at)} · {oc.aprobado_medio === "enlace" ? "por el enlace" : `con soporte registrado por ${oc.registrado_por_nombre}`}
+                {oc.soporte_url && <> · <a href={oc.soporte_url} target="_blank" rel="noreferrer">📎 soporte</a></>}
+                {oc.motivo_rechazo && <div>Motivo: {oc.motivo_rechazo}</div>}
+              </div>
+            )}
+            {oc.estado === "anulada" && <div style={{ fontSize: 12, color: C.danger, marginTop: 6 }}>Anulada: {oc.anulada_motivo}</div>}
+            {oc.estado === "enviada" && oc.token_vence && <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>Enviada el {fecha(oc.enviada_at)} · el enlace vence el {fecha(oc.token_vence)}</div>}
+            <div style={{ display: "flex", gap: 6, marginTop: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+              <button onClick={() => pdf(oc)} style={btnSec(C.muted)}>📄 PDF</button>
+              {oc.estado === "borrador" && <>
+                <button onClick={async () => { if (confirm("¿Borrar esta orden de compra?") && await borrar("oe_ordenes_compra", oc.id)) recargar(); }} style={btnSec(C.danger)}>Borrar</button>
+                <button onClick={() => editar(oc)} style={btnSec(C.muted)}>✏️ Editar</button>
+                <button onClick={() => enviar(oc)} style={btnPrimario()}>📤 Enviar al cliente</button>
+              </>}
+              {oc.estado === "enviada" && <>
+                <button onClick={async () => { if (confirm("El enlace actual deja de funcionar y la OC vuelve a borrador. ¿Seguir?") && await guardar("oe_ordenes_compra", { id: oc.id, estado: "borrador" })) recargar(); }} style={btnSec(C.muted)}>Retirar envío</button>
+                <button onClick={() => setEnlace({ oc, url: enlaceOC(oc.token) })} style={btnSec()}>🔗 Ver enlace</button>
+              </>}
+              {["borrador", "enviada"].includes(oc.estado) && esDirectivo && <button onClick={() => setRegistro({ id: oc.id, numero: oc.numero, estado: "aprobada", aprobado_por_nombre: cliente?.contacto || "", aprobado_por_documento: "", aprobado_por_cargo: "", soporte_url: "", motivo_rechazo: "" })} style={btnSec(C.green)}>📎 Registrar respuesta con soporte</button>}
+              {oc.estado === "aprobada" && esDirectivo && <button onClick={() => anular(oc)} style={btnSec(C.danger)}>Anular</button>}
+            </div>
+          </div>
+        );
+      })}
+
+      {edit && (
+        <Modal titulo={`Orden de compra ${edit.numero}`} onClose={() => setEdit(null)} ancho={880}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 10 }}>
+            <Campo c={{ label: "Fecha", tipo: "date" }} valor={edit.fecha} onChange={(v) => setEdit((e) => ({ ...e, fecha: v }))} />
+            <Campo c={{ label: "N.º de OC del cliente (si tiene)" }} valor={edit.numero_cliente} onChange={(v) => setEdit((e) => ({ ...e, numero_cliente: v }))} />
+            <Campo c={{ label: "Descripción", ancho: 2 }} valor={edit.descripcion} onChange={(v) => setEdit((e) => ({ ...e, descripcion: v }))} />
+          </div>
+          <div style={{ color: C.blue, fontWeight: 700, margin: "12px 0 6px" }}>Actividades y cantidades que autoriza el cliente</div>
+          {edit.lineas.map((l, i) => {
+            const it = porId[l.item_id]; if (!it) return null;
+            return (
+              <div key={l.item_id} style={{ display: "grid", gridTemplateColumns: "24px minmax(200px,2fr) 110px 130px", gap: 6, alignItems: "center", marginBottom: 4, fontSize: 12.5 }}>
+                <input type="checkbox" checked={l.sel} onChange={(e) => setEdit((x) => ({ ...x, lineas: x.lineas.map((y, j) => (j === i ? { ...y, sel: e.target.checked } : y)) }))} />
+                <span>{it.descripcion} <span style={{ color: C.muted }}>({it.cantidad} {it.unidad} en el presupuesto)</span></span>
+                <input style={INP} type="number" min="0" step="any" value={l.cantidad} disabled={!l.sel} onChange={(e) => setEdit((x) => ({ ...x, lineas: x.lineas.map((y, j) => (j === i ? { ...y, cantidad: e.target.value } : y)) }))} />
+                <span style={{ textAlign: "right" }}>{l.sel ? $(n(l.cantidad) * n(it.precio_unitario)) : "—"}</span>
+              </div>
+            );
+          })}
+          <div style={{ textAlign: "right", fontWeight: 800, color: C.blue, marginTop: 8 }}>Valor de la OC: {$(tot.total)} <span style={{ color: C.muted, fontWeight: 400, fontSize: 12 }}>({obra.forma_precio === "aiu" ? "con AIU e IVA" : "con IVA"})</span></div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+            <button onClick={() => setEdit(null)} style={{ ...BTN_SM, padding: "9px 14px" }}>Cancelar</button>
+            <button onClick={guardarOC} style={btnPrimario()}>Guardar borrador</button>
+          </div>
+        </Modal>
+      )}
+
+      {enlace && (
+        <Modal titulo={`Enlace de aprobación — OC ${enlace.oc.numero}`} onClose={() => setEnlace(null)}>
+          <div style={{ fontSize: 13, marginBottom: 8 }}>Mándale este enlace al cliente. Ahí ve la orden de compra y la aprueba con su nombre y documento; apenas lo haga, la obra queda habilitada. El enlace vence en 30 días.</div>
+          <div style={{ ...INP, wordBreak: "break-all", fontSize: 12, background: C.bgCard2 }}>{enlace.url}</div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12, flexWrap: "wrap" }}>
+            <button onClick={() => pdf(enlace.oc)} style={btnSec(C.muted)}>📄 PDF</button>
+            <button onClick={() => { navigator.clipboard.writeText(mensaje(enlace.oc, enlace.url)); alert("Mensaje con el enlace copiado. Pégalo en el correo o en WhatsApp."); }} style={btnSec()}>📋 Copiar mensaje</button>
+            <a href={`https://wa.me/${String(cliente?.telefono || "").replace(/\D/g, "").replace(/^(?=3\d{9}$)/, "57")}?text=${encodeURIComponent(mensaje(enlace.oc, enlace.url))}`} target="_blank" rel="noreferrer" style={{ ...btnPrimario(true, C.green), textDecoration: "none" }}>WhatsApp</a>
+          </div>
+        </Modal>
+      )}
+
+      {registro && (
+        <Modal titulo={`Respuesta del cliente a la OC ${registro.numero} (con soporte)`} onClose={() => setRegistro(null)}>
+          <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 8 }}>Úsalo cuando el cliente firmó la OC en papel o mandó su propia orden de compra por correo. Queda registrado quién la registró.</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 10 }}>
+            <Campo c={{ label: "Respuesta", tipo: "select", vacio: false, opciones: [["aprobada", "El cliente la aprobó"], ["rechazada", "El cliente la rechazó"]] }} valor={registro.estado} onChange={(v) => setRegistro((r) => ({ ...r, estado: v }))} />
+            <Campo c={{ label: "Nombre de quien firmó", req: true }} valor={registro.aprobado_por_nombre} onChange={(v) => setRegistro((r) => ({ ...r, aprobado_por_nombre: v }))} />
+            <Campo c={{ label: "Documento" }} valor={registro.aprobado_por_documento} onChange={(v) => setRegistro((r) => ({ ...r, aprobado_por_documento: v }))} />
+            <Campo c={{ label: "Cargo" }} valor={registro.aprobado_por_cargo} onChange={(v) => setRegistro((r) => ({ ...r, aprobado_por_cargo: v }))} />
+            {registro.estado === "rechazada" && <Campo c={{ label: "Motivo del rechazo", tipo: "textarea", ancho: 2 }} valor={registro.motivo_rechazo} onChange={(v) => setRegistro((r) => ({ ...r, motivo_rechazo: v }))} />}
+            <Campo c={{ label: "Soporte: enlace al correo o PDF (Drive)", ancho: 2 }} valor={registro.soporte_url?.startsWith("data:") ? "" : registro.soporte_url} onChange={(v) => setRegistro((r) => ({ ...r, soporte_url: v }))} />
+          </div>
+          <label style={{ ...btnSec(), display: "inline-block", cursor: "pointer", marginTop: 8 }}>📷 o sube la foto de la OC firmada<input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => { subirSoporte(e.target.files[0]); e.target.value = ""; }} /></label>
+          {registro.soporte_url?.startsWith("data:") && <img src={registro.soporte_url} alt="" style={{ display: "block", maxWidth: 200, marginTop: 8, borderRadius: 6 }} />}
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+            <button onClick={() => setRegistro(null)} style={{ ...BTN_SM, padding: "9px 14px" }}>Cancelar</button>
+            <button onClick={guardarRegistro} style={btnPrimario(true, registro.estado === "aprobada" ? C.green : C.danger)}>Guardar respuesta</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 // ── ÓRDENES DE CAMBIO ─────────────────────────────────────────────────────────
 function OrdenesCambio({ obra, d, recargar }) {
   const [edit, setEdit] = useState(null);
@@ -239,21 +419,22 @@ function OrdenesCambio({ obra, d, recargar }) {
     const g = await guardar("oe_ordenes_cambio", { id: o.id, estado: "aprobada", aprobado_cliente_por: quien, aprobado_at: new Date().toISOString() });
     if (!g) return;
     const base = d.items.length;
-    await insertarVarios("oe_obra_items", o.items.filter((x) => x.descripcion && n(x.cantidad)).map((x, i) => ({ obra_id: obra.id, orden: base + i, capitulo: x.capitulo || "Obra adicional", descripcion: `${x.descripcion} (OC ${o.numero})`, unidad: x.unidad, cantidad: n(x.cantidad), precio_unitario: n(x.precio_unitario), costo_unitario: n(x.costo_unitario), orden_cambio_id: o.id })));
+    await insertarVarios("oe_obra_items", o.items.filter((x) => x.descripcion && n(x.cantidad)).map((x, i) => ({ obra_id: obra.id, orden: base + i, capitulo: x.capitulo || "Obra adicional", descripcion: `${x.descripcion} (cambio ${o.numero})`, unidad: x.unidad, cantidad: n(x.cantidad), precio_unitario: n(x.precio_unitario), costo_unitario: n(x.costo_unitario), orden_cambio_id: o.id })));
     if (n(o.dias_adicionales) && obra.fecha_fin) await guardar("oe_obras", { id: obra.id, fecha_fin: sumarDias(obra.fecha_fin, n(o.dias_adicionales)) });
     recargar();
+    alert("Cambio aprobado: sus ítems quedaron en el presupuesto. Para poder ejecutarlos, haz la orden de compra y envíasela al cliente (pestaña Órdenes de compra).");
   };
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 10, flexWrap: "wrap" }}>
-        <div style={{ color: C.muted, fontSize: 12.5 }}>Obra adicional o cambios que pide el cliente. No se ejecutan hasta que el cliente los aprueba; al aprobarlos se suman al presupuesto y al plazo.</div>
+        <div style={{ color: C.muted, fontSize: 12.5 }}>Obra adicional o cambios que pide el cliente. Al aprobarlos se suman al presupuesto y al plazo, y se ejecutan solo cuando el cliente aprueba su orden de compra.</div>
         <button onClick={nueva} style={btnPrimario()}>+ Orden de cambio</button>
       </div>
       {!d.ordenes.length && <div style={{ color: C.muted, fontSize: 13 }}>No hay órdenes de cambio.</div>}
       {d.ordenes.map((o) => (
         <div key={o.id} style={{ ...card, padding: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <div><b style={{ color: C.blue }}>OC {o.numero}</b> · {o.descripcion} <Pill texto={o.estado === "propuesta" ? "Esperando al cliente" : o.estado === "aprobada" ? `Aprobada por ${o.aprobado_cliente_por}` : "Rechazada"} color={o.estado === "propuesta" ? C.warn : o.estado === "aprobada" ? C.green : C.danger} /></div>
+            <div><b style={{ color: C.blue }}>Cambio {o.numero}</b> · {o.descripcion} <Pill texto={o.estado === "propuesta" ? "Esperando al cliente" : o.estado === "aprobada" ? `Aprobada por ${o.aprobado_cliente_por}` : "Rechazada"} color={o.estado === "propuesta" ? C.warn : o.estado === "aprobada" ? C.green : C.danger} /></div>
             <div><b>{$(valor(o))}</b> {obra.forma_precio === "aiu" && <span style={{ color: C.muted, fontSize: 11 }}>+ AIU</span>}{n(o.dias_adicionales) ? ` · +${o.dias_adicionales} días` : ""}</div>
           </div>
           {o.motivo && <div style={{ fontSize: 12.5, color: C.muted }}>Motivo: {o.motivo}</div>}
@@ -501,13 +682,16 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
   const recargar = () => { cargar(); onCambio?.(); };
   const guardarYRecargar = (tabla, extra = {}) => async (f) => { const g = await guardar(tabla, { obra_id: obra.id, ...extra, ...f }); if (g) recargar(); return !!g; };
   const borrarYRecargar = (tabla) => async (id) => { if (await borrar(tabla, id)) recargar(); };
-  const itemsOpc = d.items.map((x) => [x.id, x.descripcion]);
+  const conOC = tieneOC(d.compras);
+  const aut = autorizadoPorItem(d.compras);
+  const bloqueo = conOC ? null : "Falta la orden de compra aprobada por el cliente";
+  const itemsOpc = d.items.filter((x) => (aut[x.id] || 0) > 0).map((x) => [x.id, x.descripcion]);
   const porItem = Object.fromEntries(d.items.map((x) => [x.id, x.descripcion]));
   const pagadoSub = {}; d.gastos.forEach((g) => { if (g.subcontrato_id) pagadoSub[g.subcontrato_id] = (pagadoSub[g.subcontrato_id] || 0) + n(g.valor); });
   const esDirectivo = usuario.rol === "Directivo";
   const alertas = alertasObra(obra, d, hoyCol());
   const est = ESTADOS_OBRA[obra.estado];
-  const tabs = [["resumen", `📊 Resumen${alertas.length ? ` (${alertas.length})` : ""}`], ["cronograma", "📐 Presupuesto y cronograma"], ["diario", "📝 Diario"], ["pedidos", "📦 Pedidos"], ["gastos", "💸 Gastos"],
+  const tabs = [["resumen", `📊 Resumen${alertas.length ? ` (${alertas.length})` : ""}`], ["compras", `🧾 Órdenes de compra${conOC ? "" : " 🔒"}`], ["cronograma", "📐 Presupuesto y cronograma"], ["diario", "📝 Diario"], ["pedidos", "📦 Pedidos"], ["gastos", "💸 Gastos"],
     ["subcontratos", "🤝 Subcontratistas"], ["cambios", "🔁 Órdenes de cambio"], ["actas", "💰 Actas de cobro"], ["rfi", "❓ Consultas técnicas"], ["reuniones", "🗣️ Reuniones"], ["sst", "🦺 Seguridad y personal"], ["informe", "📨 Informe al cliente"]];
 
   return (
@@ -519,7 +703,13 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
           <div style={{ color: C.muted, fontSize: 12 }}>{cliente?.nombre || "Sin cliente"} · responsable {obra.responsable_nombre || "—"}</div>
         </div>
       </div>
-      {obra.estado === "por_iniciar" && (
+      {!conOC && !["terminada", "liquidada"].includes(obra.estado) && (
+        <div style={{ background: C.danger + "10", border: `1px solid ${C.danger}55`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontSize: 13, display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <span>🔒 <b>Sin orden de compra aprobada por el cliente.</b> {d.compras.some((o) => o.estado === "enviada") ? "Ya se le envió; en cuanto la apruebe se habilita la obra." : "Arma la OC y envíasela al cliente."} Mientras tanto no se puede iniciar la obra ni registrar diarios, pedidos, gastos ni subcontratos.</span>
+          {tab !== "compras" && <button onClick={() => setTab("compras")} style={btnPrimario()}>🧾 Ir a órdenes de compra</button>}
+        </div>
+      )}
+      {obra.estado === "por_iniciar" && conOC && (
         <div style={{ background: C.blueMid + "10", border: `1px solid ${C.blueMid}44`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontSize: 13, display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <span>Para arrancar: pon las fechas de cada actividad en <b>Presupuesto y cronograma</b>, registra el <b>anticipo</b> cuando llegue y al <b>personal con su ARL</b>.</span>
           <button onClick={async () => { if (await guardar("oe_obras", { id: obra.id, estado: "en_ejecucion", fecha_inicio: obra.fecha_inicio || hoyCol() })) recargar(); }} style={btnPrimario(true, C.green)}>▶️ Iniciar obra</button>
@@ -527,13 +717,14 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
       )}
       <SubTabs tabs={tabs} activo={tab} onChange={setTab} />
       {tab === "resumen" && <Resumen obra={obra} d={d} cliente={cliente} usuarios={usuarios} onGuardarObra={async (e) => { const g = await guardar("oe_obras", e); if (g) recargar(); return !!g; }} />}
+      {tab === "compras" && <OrdenesCompra obra={obra} d={d} cliente={cliente} esDirectivo={esDirectivo} recargar={recargar} />}
       {tab === "cronograma" && <Cronograma obra={obra} d={d} recargar={recargar} />}
-      {tab === "diario" && <Diario obra={obra} d={d} recargar={recargar} />}
+      {tab === "diario" && <Diario obra={obra} d={d} recargar={recargar} autorizado={aut} bloqueo={bloqueo} />}
       {tab === "pedidos" && (
         <Registros titulo="Pedidos de materiales" ayuda="El ingeniero pide, un Directivo aprueba y luego se marca comprado (queda como gasto) y entregado."
           campos={[{ k: "material", label: "Material", req: true }, { k: "item_id", label: "Para la actividad", tipo: "select", opciones: itemsOpc }, { k: "cantidad", label: "Cantidad", tipo: "number" }, { k: "unidad", label: "Unidad" },
             { k: "proveedor", label: "Proveedor" }, { k: "valor_estimado", label: "Valor estimado", tipo: "money" }, { k: "fecha_necesaria", label: "Se necesita para", tipo: "date" }, { k: "notas", label: "Notas", tipo: "textarea", ancho: 2 }]}
-          nuevo={{ material: "", estado: "solicitado" }} filas={d.pedidos}
+          nuevo={{ material: "", estado: "solicitado" }} filas={d.pedidos} bloqueado={bloqueo}
           puedeEditar={(f) => f.estado === "solicitado"}
           columnas={[{ label: "Material", v: (f) => <>{f.material}<div style={{ color: C.muted, fontSize: 11 }}>{porItem[f.item_id] || ""}</div></> }, { label: "Cantidad", v: (f) => `${f.cantidad ?? ""} ${f.unidad || ""}` },
             { label: "Para", v: (f) => fecha(f.fecha_necesaria) }, { label: "Valor", der: true, v: (f) => f.valor_real != null ? $(f.valor_real) : f.valor_estimado ? `~${$(f.valor_estimado)}` : "—" },
@@ -550,7 +741,7 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
           campos={[{ k: "fecha", label: "Fecha", tipo: "date", req: true }, { k: "tipo", label: "Tipo", tipo: "select", vacio: false, opciones: TIPOS_GASTO }, { k: "descripcion", label: "Descripción", req: true, ancho: 2 },
             { k: "valor", label: "Valor", tipo: "money", req: true }, { k: "proveedor", label: "Proveedor / a quién" }, { k: "item_id", label: "Actividad", tipo: "select", opciones: itemsOpc, vacio: "General de la obra" },
             { k: "subcontrato_id", label: "Pago a subcontratista", tipo: "select", opciones: d.subcontratos.map((s) => [s.id, s.subcontratista]), vacio: "No" }, { k: "soporte_url", label: "Enlace al soporte (Drive)" }]}
-          nuevo={{ fecha: hoyCol(), tipo: "material", descripcion: "", valor: "" }} filas={d.gastos}
+          nuevo={{ fecha: hoyCol(), tipo: "material", descripcion: "", valor: "" }} filas={d.gastos} bloqueado={bloqueo}
           columnas={[{ label: "Fecha", v: (f) => fecha(f.fecha) }, { label: "Tipo", v: (f) => TIPOS_GASTO.find((t) => t[0] === f.tipo)?.[1] }, { label: "Descripción", v: (f) => <>{f.descripcion}{f.soporte_url && <> <a href={f.soporte_url} target="_blank" rel="noreferrer">📎</a></>}<div style={{ color: C.muted, fontSize: 11 }}>{[f.proveedor, porItem[f.item_id]].filter(Boolean).join(" · ")}</div></> },
             { label: "Valor", der: true, v: (f) => $(f.valor) }, { label: "Registró", v: (f) => <span style={{ color: C.muted, fontSize: 11 }}>{f.creado_nombre}</span> }]}
           onGuardar={guardarYRecargar("oe_gastos")} onBorrar={borrarYRecargar("oe_gastos")} />
@@ -561,7 +752,7 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
             { k: "valor", label: "Valor del contrato", tipo: "money" }, { k: "retencion_pct", label: "Retención de garantía %", tipo: "number" },
             { k: "poliza_numero", label: "Póliza N.º" }, { k: "poliza_aseguradora", label: "Aseguradora" }, { k: "poliza_vence", label: "Póliza vence", tipo: "date" },
             { k: "estado", label: "Estado", tipo: "select", vacio: false, opciones: [["activo", "Activo"], ["terminado", "Terminado"], ["liquidado", "Liquidado"]] }, { k: "notas", label: "Notas", tipo: "textarea", ancho: 2 }]}
-          nuevo={{ subcontratista: "", retencion_pct: 5, estado: "activo" }} filas={d.subcontratos}
+          nuevo={{ subcontratista: "", retencion_pct: 5, estado: "activo" }} filas={d.subcontratos} bloqueado={bloqueo}
           columnas={[{ label: "Subcontratista", v: (f) => <>{f.subcontratista}<div style={{ color: C.muted, fontSize: 11 }}>{f.objeto}</div></> }, { label: "Contrato", der: true, v: (f) => $(f.valor) },
             { label: "Pagado", der: true, v: (f) => <>{$(pagadoSub[f.id] || 0)}<div style={{ color: C.muted, fontSize: 11 }}>saldo {$(n(f.valor) - (pagadoSub[f.id] || 0))}</div></> },
             { label: "Retención", der: true, v: (f) => $((pagadoSub[f.id] || 0) * n(f.retencion_pct) / 100) },

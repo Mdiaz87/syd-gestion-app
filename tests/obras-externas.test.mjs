@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, proponerDesdeTexto, programadoPct } from "../src/lib/obrasCalc.js";
+import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, proponerDesdeTexto, programadoPct, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC } from "../src/lib/obrasCalc.js";
 
 // Costos y precio de venta
 const it = { costo_mo: 10000, costo_material: 5000, cantidad: 100, capitulo: "Pañetes", descripcion: "Pañete" };
@@ -94,4 +94,20 @@ assert.ok(prop.some((x) => x.catalogo.descripcion.startsWith("Enchape")));
 assert.equal(prop.find((x) => x.catalogo.descripcion.startsWith("Enchape")).cantidad, 6);
 assert.ok(!prop.some((x) => x.catalogo.descripcion.startsWith("Punto")));
 assert.ok(prop.some((x) => x.catalogo.descripcion.startsWith("Pañete")));
+// Órdenes de compra del cliente
+const itsOC = [{ id: "a", descripcion: "Pañete", cantidad: 100, precio_unitario: 15000 }, { id: "b", descripcion: "Enchape", cantidad: 20, precio_unitario: 50000 }];
+const compras = [
+  { estado: "aprobada", items: [{ item_id: "a", cantidad: 60 }] },
+  { estado: "enviada", items: [{ item_id: "a", cantidad: 40 }] },
+  { estado: "rechazada", items: [{ item_id: "b", cantidad: 20 }] },
+  { estado: "anulada", items: [{ item_id: "b", cantidad: 5 }] },
+];
+assert.deepEqual(autorizadoPorItem(compras), { a: 60 });
+assert.ok(tieneOC(compras));
+assert.ok(!tieneOC(compras.slice(1)));
+assert.deepEqual(pendientePorOC(itsOC, compras).map((x) => [x.item.id, x.cantidad]), [["b", 20]]);
+assert.equal(totalesOC(aiu, [{ cantidad: 10, precio_unitario: 100000 }]).total, 1269000);
+const obraSinOC = { estado: "por_iniciar", forma_precio: "aiu" };
+assert.ok(alertasObra(obraSinOC, { items: itsOC, compras: [] }, "2026-12-03").some((a) => a.tipo === "oc" && a.nivel === "alta"));
+assert.ok(alertasObra({ estado: "en_ejecucion", forma_precio: "aiu" }, { items: itsOC, compras }, "2026-12-03").some((a) => a.tipo === "oc" && a.texto.includes("2 actividad")));
 console.log("obras-externas: OK");
