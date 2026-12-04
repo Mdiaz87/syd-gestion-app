@@ -149,3 +149,32 @@ export function BarraSecciones({ secciones, activo, onElegir, avisos = {} }) {
     </nav>
   );
 }
+
+// ── Computador (4-dic-2026, "opción A" de escritorio) ─────────────────────────
+// Barra lateral estilo Ajustes/Finder del Mac con las mismas secciones del
+// celular, todas abiertas (son pocas pantallas). Mi correo, Cambiar mi código
+// y Salir siguen arriba a la derecha, como siempre.
+export function BarraLateral({ secciones, tabActivo, onElegir }) {
+  return (
+    <aside style={{
+      width: 220, flexShrink: 0, position: "sticky", top: 0, height: "100vh", overflowY: "auto",
+      background: C.bgCard, borderRight: `1px solid ${C.border}`, padding: "10px 10px 40px", boxSizing: "border-box"
+    }}>
+      {secciones.filter(s => s.tabs.length).map(s => (
+        <div key={s.id} style={{ marginBottom: 8 }}>
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: 0.4, margin: "10px 10px 3px" }}>{s.nombre}</div>
+          {s.tabs.map(t => {
+            const activo = t.id === tabActivo;
+            return (
+              <button key={t.id} onClick={() => onElegir(t.id)} style={{
+                width: "100%", textAlign: "left", border: "none", borderRadius: 7, padding: "6px 10px", margin: "1px 0",
+                background: activo ? `${C.blueMid}1a` : "transparent", color: activo ? C.blueMid : C.text,
+                fontSize: 13.5, fontWeight: activo ? 600 : 400, cursor: "pointer", lineHeight: 1.3
+              }}>{sinEmoji(t.label)}</button>
+            );
+          })}
+        </div>
+      ))}
+    </aside>
+  );
+}

@@ -24,7 +24,7 @@ import { apiMensajes } from "./lib/mensajes.js";
 import { ActualizarDatos } from "./components/ActualizarDatos.jsx";
 import { sincronizarIngenieros } from "./lib/cajas.js";
 import { ObrasExternas, ResumenObrasExternas } from "./components/obras/ObrasExternas.jsx";
-import { useEsCelular, armarSecciones, sinEmoji, MenuSeccion, BarraVolver, BarraSecciones } from "./components/NavCelular.jsx";
+import { useEsCelular, armarSecciones, sinEmoji, MenuSeccion, BarraVolver, BarraSecciones, BarraLateral } from "./components/NavCelular.jsx";
 
 // ── APP ───────────────────────────────────────────────────────────────────────
 export default function App(){
@@ -266,15 +266,12 @@ export default function App(){
           titulo={sinEmoji(tabs.find(t=>t.id===tab)?.label)||(tab==="dashboard"?"Dashboard":"")}
           onVolver={()=>{setSeccionSel(seccionActiva.id);setVistaMenu(true);window.scrollTo(0,0);}}
         />
-      )) : <div style={{display:"flex",borderBottom:`1px solid ${C.border}`,padding:"0 24px",background:C.bgCard,overflowX:"auto"}}>
-        {tabs.map(t=>(
-          <button key={t.id} onClick={()=>{setTab(t.id);setSelected(null);if(t.id!=="nuevo")setEditingReport(null);}}
-            style={{background:"none",border:"none",color:tab===t.id?C.blue:C.muted,borderBottom:tab===t.id?`2.5px solid ${C.blue}`:"2.5px solid transparent",padding:"12px 16px",cursor:"pointer",fontSize:14,fontWeight:tab===t.id?700:400,whiteSpace:"nowrap",flexShrink:0}}>
-            {t.label}
-          </button>
-        ))}
-      </div>}
-      <div className={esCelular?"main-celular":undefined} style={esCelular?{padding:"14px 12px calc(84px + env(safe-area-inset-bottom))",maxWidth:980,margin:"0 auto"}:{padding:24,maxWidth:980,margin:"0 auto"}}>
+      )) : null}
+      {/* Computador (4-dic, opción A): barra lateral estilo Mac con las mismas
+          secciones del celular; el contenido usa el ancho que sobra. */}
+      <div style={esCelular?undefined:{display:"flex",alignItems:"flex-start"}}>
+      {!esCelular&&<BarraLateral secciones={secciones} tabActivo={tab} onElegir={irATab}/>}
+      <div className={esCelular?"main-celular":undefined} style={esCelular?{padding:"14px 12px calc(84px + env(safe-area-inset-bottom))",maxWidth:980,margin:"0 auto"}:{padding:"24px 28px",maxWidth:1280,margin:"0 auto",flex:1,minWidth:0}}>
         {esCelular&&vistaMenu&&(
           <MenuSeccion seccion={seccionMenu} tabActivo={tab} onElegir={irATab}
             cuenta={seccionMenu.id==="mas"?[
@@ -458,6 +455,7 @@ export default function App(){
           </div>
         )}
         </div>
+      </div>
       </div>
       {esCelular&&(
         <BarraSecciones secciones={secciones} activo={vistaMenu?seccionMenu.id:seccionDelTab?.id}
