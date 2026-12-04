@@ -24,6 +24,7 @@ import { apiMensajes } from "./lib/mensajes.js";
 import { ActualizarDatos } from "./components/ActualizarDatos.jsx";
 import { sincronizarIngenieros } from "./lib/cajas.js";
 import { ObrasExternas, ResumenObrasExternas } from "./components/obras/ObrasExternas.jsx";
+import { useEsCelular, armarSecciones, sinEmoji, MenuSeccion, BarraVolver, BarraSecciones } from "./components/NavCelular.jsx";
 
 // ── APP ───────────────────────────────────────────────────────────────────────
 export default function App(){
@@ -65,6 +66,11 @@ export default function App(){
   // true solo si entró con su PIN en esta carga: ese clic habilita la voz del
   // navegador; tras un recargar con sesión guardada queda el botón ▶️.
   const [recienEntro,setRecienEntro]=useState(false);
+  // Celular (4-dic, opción A como en SYD Gestión): barra de secciones abajo;
+  // vistaMenu=true muestra la lista de la sección, false la pantalla.
+  const esCelular=useEsCelular();
+  const [vistaMenu,setVistaMenu]=useState(false);
+  const [seccionSel,setSeccionSel]=useState(null);
 
   // Un Coordinador solo puede tener UN informe "en proceso" a la vez — si
   // dejó un borrador de una semana anterior sin enviar, hay que resolverlo
@@ -228,30 +234,56 @@ export default function App(){
     : usuario.rol==="Ingeniero"
     ? [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},{id:"obras",label:"🏗️ Obras externas"},{id:"informes",label:"📁 Ver Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"caja",label:"💵 Mi caja"},{id:"nomina",label:"👷 Novedades de nómina"}]
     : [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"informes",label:"📁 Ver Informes"}]), tabMensajes];
+  const irATab=(id)=>{setTab(id);setSelected(null);if(id!=="nuevo")setEditingReport(null);setVistaMenu(false);window.scrollTo(0,0);};
+  const salir=async()=>{await supabase.auth.signOut();setUsuario(null);};
+  const secciones=armarSecciones(tabs);
+  // Puede no estar en ninguna: al volver a abrir la app un Ingeniero entra al Dashboard, que no está en su menú.
+  const seccionDelTab=secciones.find(s=>s.tabs.some(t=>t.id===tab));
+  const seccionActiva=seccionDelTab||secciones[0];
+  const seccionMenu=secciones.find(s=>s.id===seccionSel)||seccionActiva;
+  const seccionMensajes=secciones.find(s=>s.tabs.some(t=>t.id==="mensajes"));
+  const tieneLista=s=>s.id==="mas"||s.tabs.length>1;
 
   return (
     <div style={{minHeight:"100vh",background:C.bg,color:C.text}}>
-      <div style={{background:C.bgCard,borderBottom:`1px solid ${C.border}`,padding:"10px 24px",display:"flex",alignItems:"center",justifyContent:"space-between",boxShadow:"0 1px 6px #1b3a6b0e"}}>
-        <SydLogo size={30}/>
-        <div style={{display:"flex",alignItems:"center",gap:12}}>
-          <div style={{textAlign:"right"}}>
-            <div style={{color:C.text,fontSize:13,fontWeight:600}}>{usuario.nombre}</div>
+      <div style={{background:C.bgCard,borderBottom:`1px solid ${C.border}`,padding:esCelular?"calc(8px + env(safe-area-inset-top)) 14px 8px":"10px 24px",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,boxShadow:"0 1px 6px #1b3a6b0e"}}>
+        <SydLogo size={esCelular?24:30}/>
+        <div style={{display:"flex",alignItems:"center",gap:12,minWidth:0}}>
+          <div style={{textAlign:"right",minWidth:0}}>
+            <div style={{color:C.text,fontSize:13,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{usuario.nombre}</div>
             <div style={{color:C.muted,fontSize:11}}>{usuario.rol}</div>
           </div>
+          {!esCelular&&<>
           <button onClick={()=>setShowMiCorreo(true)} style={{background:"none",border:`1px solid ${C.border}`,color:C.muted,borderRadius:8,padding:"4px 12px",cursor:"pointer",fontSize:12}}>✉️ Mi correo</button>
           <button onClick={()=>setShowCambiarPin(true)} style={{background:"none",border:`1px solid ${C.border}`,color:C.muted,borderRadius:8,padding:"4px 12px",cursor:"pointer",fontSize:12}}>🔑 Cambiar mi código</button>
-          <button onClick={async()=>{await supabase.auth.signOut();setUsuario(null);}} style={{background:"none",border:`1px solid ${C.border}`,color:C.muted,borderRadius:8,padding:"4px 12px",cursor:"pointer",fontSize:12}}>Salir</button>
+          <button onClick={salir} style={{background:"none",border:`1px solid ${C.border}`,color:C.muted,borderRadius:8,padding:"4px 12px",cursor:"pointer",fontSize:12}}>Salir</button>
+          </>}
         </div>
       </div>
-      <div style={{display:"flex",borderBottom:`1px solid ${C.border}`,padding:"0 24px",background:C.bgCard,overflowX:"auto"}}>
+      {esCelular ? (!vistaMenu&&(
+        <BarraVolver
+          atras={seccionDelTab&&tieneLista(seccionDelTab)?seccionDelTab.nombre:null}
+          titulo={sinEmoji(tabs.find(t=>t.id===tab)?.label)||(tab==="dashboard"?"Dashboard":"")}
+          onVolver={()=>{setSeccionSel(seccionActiva.id);setVistaMenu(true);window.scrollTo(0,0);}}
+        />
+      )) : <div style={{display:"flex",borderBottom:`1px solid ${C.border}`,padding:"0 24px",background:C.bgCard,overflowX:"auto"}}>
         {tabs.map(t=>(
           <button key={t.id} onClick={()=>{setTab(t.id);setSelected(null);if(t.id!=="nuevo")setEditingReport(null);}}
             style={{background:"none",border:"none",color:tab===t.id?C.blue:C.muted,borderBottom:tab===t.id?`2.5px solid ${C.blue}`:"2.5px solid transparent",padding:"12px 16px",cursor:"pointer",fontSize:14,fontWeight:tab===t.id?700:400,whiteSpace:"nowrap",flexShrink:0}}>
             {t.label}
           </button>
         ))}
-      </div>
-      <div style={{padding:24,maxWidth:980,margin:"0 auto"}}>
+      </div>}
+      <div className={esCelular?"main-celular":undefined} style={esCelular?{padding:"14px 12px calc(84px + env(safe-area-inset-bottom))",maxWidth:980,margin:"0 auto"}:{padding:24,maxWidth:980,margin:"0 auto"}}>
+        {esCelular&&vistaMenu&&(
+          <MenuSeccion seccion={seccionMenu} tabActivo={tab} onElegir={irATab}
+            cuenta={seccionMenu.id==="mas"?[
+              {texto:"Mi correo",onClick:()=>setShowMiCorreo(true)},
+              {texto:"Cambiar mi código",onClick:()=>setShowCambiarPin(true)},
+              {texto:"Salir",peligro:true,onClick:salir}
+            ]:null}/>
+        )}
+        <div style={{display:esCelular&&vistaMenu?"none":"block"}}>
         {success&&(
           <div style={{background:success.saveError?C.danger+"18":C.green+"18",border:`1px solid ${success.saveError?C.danger:C.green}`,borderRadius:10,padding:14,marginBottom:20}}>
             {success.saveError ? (
@@ -425,7 +457,13 @@ export default function App(){
             </div>
           </div>
         )}
+        </div>
       </div>
+      {esCelular&&(
+        <BarraSecciones secciones={secciones} activo={vistaMenu?seccionMenu.id:seccionDelTab?.id}
+          avisos={seccionMensajes?{[seccionMensajes.id]:noLeidos}:{}}
+          onElegir={s=>{setSeccionSel(s.id);if(tieneLista(s))setVistaMenu(true);else irATab(s.tabs[0].id);window.scrollTo(0,0);}}/>
+      )}
       {selected&&(
         <>
           <div onClick={()=>setSelected(null)} style={{position:"fixed",inset:0,background:"#0007",zIndex:1000}}/>

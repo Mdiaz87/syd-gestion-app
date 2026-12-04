@@ -178,9 +178,10 @@ export function Dashboard({reports,presupuestos,usuario,cuentas}){
 
       <div style={{background:C.bgCard,border:`1px solid ${C.border}`,borderRadius:12,padding:16,marginBottom:24}}>
         <div style={{color:C.blue,fontWeight:800,fontSize:14,marginBottom:12}}>🏆 Ranking de Proyectos — Avance de Obra</div>
-        <div style={{display:"grid",gap:6}}>
+        {/* En celular la tabla se desliza de lado en vez de empujar la página. */}
+        <div style={{display:"grid",gap:6,overflowX:"auto"}}>
           {ranking.map((r,i)=>(
-            <div key={r.proj} style={{display:"grid",gridTemplateColumns:"28px 1.4fr 1fr 90px 90px 90px",alignItems:"center",gap:10,background:C.bgCard2,borderRadius:8,padding:"8px 12px",fontSize:12,opacity:r.tieneReportes?1:0.5}}>
+            <div key={r.proj} style={{minWidth:480,display:"grid",gridTemplateColumns:"28px 1.4fr 1fr 90px 90px 90px",alignItems:"center",gap:10,background:C.bgCard2,borderRadius:8,padding:"8px 12px",fontSize:12,opacity:r.tieneReportes?1:0.5}}>
               <span style={{color:i<3&&r.tieneReportes?C.yellow:C.muted,fontWeight:800,fontSize:13}}>#{i+1}</span>
               <span style={{color:C.text,fontWeight:600,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{r.proj}</span>
               <div style={{background:C.border,borderRadius:4,height:7,overflow:"hidden"}}>

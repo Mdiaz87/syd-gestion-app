@@ -2,12 +2,31 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>SYD — Sistema de Gestión de Proyectos</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏗️</text></svg>" />
     <style>
       body {
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      /* Celular (4-dic-2026): las tablas anchas se deslizan de lado dentro de
+         su propio cuadro en vez de salirse del marco; los campos de texto van
+         a 16px para que el iPhone no haga zoom al tocarlos. */
+      @media (max-width: 767px) {
+        /* Seguro: si algo de una pantalla es más ancho que el teléfono, no
+           arrastra la página (ni deja la barra de abajo fuera de la vista). */
+        html, body { overflow-x: hidden; }
+        .main-celular table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .main-celular img, .main-celular canvas, .main-celular iframe { max-width: 100%; }
+        .main-celular input, .main-celular select, .main-celular textarea { font-size: 16px !important; }
+        .main-celular pre { white-space: pre-wrap; word-break: break-word; }
+        /* Formularios de informe: 3-4 campos por fila pasan a 2 (o 1); las
+           filas tipo tabla (gastos, actividades) se deslizan de lado. */
+        .main-celular .rejilla-2 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+        .main-celular .rejilla-1 { grid-template-columns: minmax(0, 1fr) !important; }
+        .main-celular .rejilla-2 > .ocupa-2 { grid-column: span 2; }
+        .main-celular .tabla-filas { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .main-celular .tabla-filas > div { min-width: 680px; }
       }
     </style>
   </head>

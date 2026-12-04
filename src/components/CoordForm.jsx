@@ -82,7 +82,7 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
       <h2 style={{color:C.blue,marginBottom:20,fontWeight:800}}>{editingReport?"Editar Informe":"Informe Semanal"} <span style={{color:C.green,fontWeight:400,fontSize:15}}>Coordinador</span></h2>
       <Card style={{marginBottom:16}}>
         <SectionTitle>Datos del informe</SectionTitle>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12}}>
+        <div className="rejilla-2" style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12}}>
           <div>
             <label style={{color:C.muted,fontSize:12}}>Proyecto</label>
             <select style={INP} value={project} onChange={e=>chgProj(e.target.value)}>{proyectosDisponibles.map(p=><option key={p}>{p}</option>)}</select>
@@ -108,7 +108,7 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
             {days.length>1&&<button style={BTN_SM} onClick={()=>rmDay(di)}>✕ Quitar</button>}
           </div>
 
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10,marginBottom:12}}>
+          <div className="rejilla-2" style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10,marginBottom:12}}>
             <div>
               <label style={{color:C.muted,fontSize:12}}>Fecha</label>
               <input type="date" style={INP} value={day.date} onChange={e=>setDay(di,"date",e.target.value)}/>
@@ -128,12 +128,14 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
           </div>
 
           <div style={{marginBottom:12}}>
+            <div className="tabla-filas">
             <div style={{display:"grid",gridTemplateColumns:"1.5fr 1.1fr 1.1fr 0.8fr 0.6fr 0.9fr 1.4fr auto",gap:6,marginBottom:4}}>
               {["Actividad","Equipo","Personal","Cant.","Unidad","Etapa","Observaciones",""].map((h,i)=><span key={i} style={{color:C.muted,fontSize:11}}>{h}</span>)}
             </div>
             {day.activities.map((act,ai)=>(
               <ActivityRow key={act.id} act={act} onChange={(k,v)=>setAct(di,ai,k,v)} onRemove={()=>rmAct(di,ai)}/>
             ))}
+            </div>
             <button style={{...BTN_SM,color:C.green,borderColor:C.green}} onClick={()=>addAct(di)}>+ Actividad</button>
           </div>
 

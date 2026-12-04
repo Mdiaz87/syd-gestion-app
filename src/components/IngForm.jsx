@@ -136,7 +136,7 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
 
       <Card style={{marginBottom:16}}>
         <SectionTitle>Datos del informe</SectionTitle>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:12}}>
+        <div className="rejilla-2" style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:12}}>
           <div>
             <label style={{color:C.muted,fontSize:12}}>Proyecto</label>
             <select style={INP} value={project} onChange={e=>chgProj(e.target.value)}>{proyectosDisponibles.map(p=><option key={p}>{p}</option>)}</select>
@@ -152,8 +152,8 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
             </select>
           </div>
         </div>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:12}}>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+        <div className="rejilla-2" style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:12}}>
+          <div className="ocupa-2" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
             <div>
               <label style={{color:C.muted,fontSize:12}}>Mes</label>
               <select style={INP} value={mesNombre} onChange={e=>setMesNombre(e.target.value)}>
@@ -196,7 +196,7 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
             <span style={{color:C.blue,fontWeight:700}}>{fi+1}. Frente de Trabajo</span>
             {frentes.length>1&&<button style={BTN_SM} onClick={()=>rmFr(fi)}>✕ Quitar</button>}
           </div>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 2fr",gap:12,marginBottom:12}}>
+          <div className="rejilla-1" style={{display:"grid",gridTemplateColumns:"1fr 2fr",gap:12,marginBottom:12}}>
             <div>
               <label style={{color:C.muted,fontSize:12}}>Área / Frente</label>
               <select style={INP} value={fr.nombre} onChange={e=>setFr(fi,"nombre",e.target.value)}>{FRENTES_MASTER.map(f=><option key={f}>{f}</option>)}</select>
@@ -210,7 +210,7 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
           {fr.nombre==="Entrega de Lotes"&&(
             <div style={{marginBottom:12}}>
               <div style={{color:C.muted,fontSize:11,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Estado de Lotes</div>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10}}>
+              <div className="rejilla-2" style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:10}}>
                 {[["entregados","✅ Entregados",C.green],["programados","📅 Programados",C.blueMid],["reagendados","🔄 Reagendados",C.warn],["porEntregar","⏳ Por Entregar",C.danger]].map(([k,label,color])=>(
                   <div key={k}>
                     <label style={{color,fontSize:12}}>{label}</label>
@@ -239,6 +239,7 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
 
           <div style={{marginBottom:12}}>
             <div style={{color:C.muted,fontSize:11,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Gastos — Detallado</div>
+            <div className="tabla-filas">
             <div style={{display:"grid",gridTemplateColumns:"1.2fr 1fr 1.5fr 1fr 1.2fr auto",gap:6,marginBottom:4}}>
               {["Proveedor","Estado","Descripción","Valor Factura","Centro de Costo",""].map((h,i)=><span key={i} style={{color:C.muted,fontSize:11}}>{h}</span>)}
             </div>
@@ -256,6 +257,7 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
                 <button style={{...BTN_SM,padding:"4px 8px"}} onClick={()=>rmGasto(fi,gi)}>✕</button>
               </div>
             ))}
+            </div>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:4}}>
               <button style={{...BTN_SM,color:C.blueMid,borderColor:C.blueMid}} onClick={()=>addGasto(fi)}>+ Gasto</button>
               <span style={{color:C.blue,fontSize:13,fontWeight:700}}>Total: {fmt(fr.gastos.reduce((s,g)=>s+(+g.valor||0),0))}</span>
