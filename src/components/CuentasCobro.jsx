@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { C, INP, BTN_SM, PROJECTS, ACTIVIDADES_CATALOGO, UNIDADES, EMPRESAS, EMPRESAS_CENTROS_COSTO } from "../lib/constants.js";
 import { fmt } from "../lib/helpers.js";
-import { crearCuentaCobro, actualizarCuentaCobro, subirSoporteCuentaCobro, marcarPagoRealizado, legalizarPago, aprobarCuentaPorPagar, enviarFacturaLegalizacion, enviarRevisionContable, enviarAGerencia, firmarGerencia, loadAprobadoresGerencia, loadProveedores, loadAlertasLegalizacion, loadPartidasVigentes } from "../lib/api.js";
+import { crearCuentaCobro, actualizarCuentaCobro, subirSoporteCuentaCobro, marcarPagoRealizado, agregarComprobantesPago, legalizarPago, aprobarCuentaPorPagar, enviarFacturaLegalizacion, enviarRevisionContable, enviarAGerencia, firmarGerencia, loadAprobadoresGerencia, loadProveedores, loadAlertasLegalizacion, loadPartidasVigentes } from "../lib/api.js";
 import { Card, SectionTitle, CurrencyInput } from "./ui.jsx";
 
 const TAMANO_MAXIMO_SOPORTE = 15 * 1024 * 1024; // 15MB
@@ -21,6 +21,46 @@ const puedeEditar = (cuenta, usuario) =>
 // ingeniero lo marcaba antes, se perdía la fecha real (auditoría 25-nov).
 const puedeMarcarPago = (cuenta, usuario) =>
   cuenta.estado === "aprobado_total" && usuario.rol === "Directivo";
+
+// Comprobante de la transferencia (pedido de Miguel, 2026-12-04): al marcar
+// "Pagado" se sube el comprobante a Drive para que el ingeniero lo vea y se lo
+// muestre al contratista. También sirve para agregarlo después.
+function ComprobantePagoModal({ cuenta, usuario, marcar, onClose, onListo }) {
+  const [archivos, setArchivos] = useState([]);
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState(null);
+  const guardar = async (sinComprobante = false) => {
+    if (!sinComprobante && !archivos.length) { setError("Adjunta el comprobante (PDF o foto)."); return; }
+    setEnviando(true); setError(null);
+    const subidos = [];
+    for (const f of sinComprobante ? [] : archivos) {
+      const base64 = await fileToBase64(f);
+      const url = await subirSoporteCuentaCobro({ project: cuenta.project, fileName: `PAGO - ${cuenta.proveedor || ""} - ${f.name}`, base64 });
+      if (!url) { setError(`⚠️ No se pudo subir "${f.name}" a Drive. Intenta de nuevo.`); setEnviando(false); return; }
+      subidos.push({ nombre: f.name, url, subido_por: usuario.nombre, fecha: new Date().toISOString() });
+    }
+    const ok = marcar ? await marcarPagoRealizado(cuenta.id, true, usuario.nombre, subidos) : await agregarComprobantesPago(cuenta.id, subidos, usuario.nombre);
+    setEnviando(false);
+    if (!ok) { setError("⚠️ No se pudo guardar. Intenta de nuevo."); return; }
+    onListo(subidos.length > 0);
+  };
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "#0008", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 12 }}>
+      <div style={{ background: C.bgCard, borderRadius: 16, padding: 22, maxWidth: 480, width: "100%" }}>
+        <h3 style={{ color: C.blue, margin: "0 0 6px" }}>🧾 {marcar ? "Marcar como pagada" : "Comprobante de pago"}</h3>
+        <div style={{ color: C.muted, fontSize: 13, marginBottom: 12 }}>{cuenta.proveedor} · {cuenta.concepto} · {fmt(cuenta.valor_final_pagar ?? cuenta.valor)}<br />Sube el comprobante de la transferencia. Lo verá el ingeniero que creó la cuenta.</div>
+        {(cuenta.comprobantes_pago || []).map((c, i) => <div key={i} style={{ fontSize: 12.5 }}><a href={c.url} target="_blank" rel="noreferrer">🧾 {c.nombre}</a></div>)}
+        <input type="file" multiple accept="application/pdf,image/*" onChange={(e) => setArchivos([...e.target.files])} style={{ marginTop: 8, fontSize: 13 }} />
+        {error && <div style={{ color: C.danger, fontSize: 12.5, marginTop: 8 }}>{error}</div>}
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16, flexWrap: "wrap" }}>
+          <button onClick={onClose} disabled={enviando} style={{ ...BTN_SM, padding: "8px 14px" }}>Cancelar</button>
+          {marcar && <button onClick={() => { if (confirm("¿Marcar como pagada sin comprobante? Lo puedes subir después con el botón 🧾.")) guardar(true); }} disabled={enviando} style={{ ...BTN_SM, padding: "8px 14px", color: C.warn, borderColor: C.warn }}>Sin comprobante por ahora</button>}
+          <button onClick={() => guardar(false)} disabled={enviando} style={{ background: C.green, color: "#fff", border: "none", borderRadius: 12, padding: "8px 16px", fontWeight: 700, cursor: enviando ? "default" : "pointer" }}>{enviando ? "Subiendo..." : marcar ? "Guardar y marcar pagada" : "Guardar comprobante"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // Compatibilidad: cuentas viejas solo tienen link_soporte (string único).
 const soportesDe = (cuenta) =>
@@ -569,6 +609,13 @@ function FirmaGerenciaModal({ cuenta, cadena, onClose, onResuelto }) {
               ))}
             </div>
           )}
+          {(cuenta.comprobantes_pago || []).length > 0 && (
+            <div style={{ marginTop: 6, display: "grid", gap: 2 }}>
+              {cuenta.comprobantes_pago.map((cp, i) => (
+                <a key={i} href={cp.url} target="_blank" rel="noreferrer" style={{ color: C.green, fontWeight: 600 }}>🧾 Comprobante de pago: {cp.nombre} →</a>
+              ))}
+            </div>
+          )}
         </div>
 
         {(cuenta.historial || []).length > 1 && (
@@ -697,6 +744,7 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
   const [visibleCount, setVisibleCount] = useState(25);
   const [editando, setEditando] = useState(null);
   const [facturando, setFacturando] = useState(null);
+  const [comprobante, setComprobante] = useState(null);
   const [aviso, setAviso] = useState(null);
   const [alertasLegalizacion, setAlertasLegalizacion] = useState([]);
   useEffect(() => { loadAlertasLegalizacion().then(setAlertasLegalizacion); }, [cuentas]);
@@ -773,6 +821,8 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
   };
 
   const togglePago = async (c) => {
+    if (!c.pago_realizado) { setComprobante({ cuenta: c, marcar: true }); return; }
+    if (!confirm("¿Volver a dejar esta cuenta como pendiente de pago?")) return;
     const ok = await marcarPagoRealizado(c.id, !c.pago_realizado, usuario.nombre);
     onRefresh();
     setAviso(ok ? (c.pago_realizado ? "✅ Marcada como pendiente de pago." : "✅ Marcada como pagada.") : "⚠️ No se pudo actualizar el estado de pago.");
@@ -950,6 +1000,14 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
                             {c.pago_realizado && (
                               <span style={{ color: C.muted, fontSize: 10, whiteSpace: "nowrap" }}>{fechaCorta(fechaPagoDe(c))}</span>
                             )}
+                            {(c.comprobantes_pago || []).map((cp, i) => (
+                              <a key={i} href={cp.url} target="_blank" rel="noreferrer" title={cp.nombre} style={{ color: C.green, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>🧾 Comprobante{c.comprobantes_pago.length > 1 ? ` ${i + 1}` : ""}</a>
+                            ))}
+                            {c.pago_realizado && !(c.comprobantes_pago || []).length && (
+                              usuario.rol === "Directivo"
+                                ? <button onClick={() => setComprobante({ cuenta: c, marcar: false })} style={{ ...BTN_SM, padding: "1px 8px", fontSize: 10.5, color: C.warn, borderColor: C.warn }}>🧾 Subir comprobante</button>
+                                : <span style={{ color: C.muted, fontSize: 10 }}>sin comprobante</span>
+                            )}
                           </div>
                         ) : <span style={{ color: C.muted, fontSize: 12 }}>—</span>}
                       </td>
@@ -1016,6 +1074,11 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
             setTimeout(() => setAviso(null), 6000);
           }}
         />
+      )}
+      {comprobante && (
+        <ComprobantePagoModal cuenta={comprobante.cuenta} marcar={comprobante.marcar} usuario={usuario}
+          onClose={() => setComprobante(null)}
+          onListo={(conArchivo) => { setComprobante(null); onRefresh(); setAviso(conArchivo ? "✅ Comprobante de pago guardado." : "✅ Marcada como pagada (sin comprobante)."); setTimeout(() => setAviso(null), 5000); }} />
       )}
       {facturando && (
         <FacturaLegalizacionModal

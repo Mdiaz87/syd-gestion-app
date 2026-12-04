@@ -245,14 +245,25 @@ export async function actualizarEstadoCuentaCobro(id, estado, {condicion, motivo
 
 // Marca/desmarca si el pago ya se realizó (uso interno de SYD, no se manda
 // a ninguna app externa). Solo tiene sentido en cuentas ya aprobadas.
-export async function marcarPagoRealizado(id, pagado, por){
-  const { data: actual } = await supabase.from('cuentas_cobro').select('historial').eq('id', id).single();
-  const historial = [...(actual?.historial||[]), {accion: pagado ? 'Marcado como pagado' : 'Marcado como pendiente de pago', por, fecha:new Date().toISOString()}];
+export async function marcarPagoRealizado(id, pagado, por, comprobantesNuevos = []){
+  const { data: actual } = await supabase.from('cuentas_cobro').select('historial, comprobantes_pago').eq('id', id).single();
+  const historial = [...(actual?.historial||[]), {accion: pagado ? `Marcado como pagado${comprobantesNuevos.length ? ` (con comprobante)` : ''}` : 'Marcado como pendiente de pago', por, fecha:new Date().toISOString()}];
+  const cambios = { pago_realizado: pagado, historial };
+  if (comprobantesNuevos.length) cambios.comprobantes_pago = [...(actual?.comprobantes_pago||[]), ...comprobantesNuevos];
   // .select() al final es necesario: si RLS bloquea la fila, Supabase no lanza
   // error, simplemente actualiza 0 filas — sin esto no hay forma de notarlo.
-  const { data, error } = await supabase.from('cuentas_cobro').update({ pago_realizado: pagado, historial }).eq('id', id).select('id');
+  const { data, error } = await supabase.from('cuentas_cobro').update(cambios).eq('id', id).select('id');
   if(error){ console.error('Error marcando pago realizado:', error); return false; }
   if(!data?.length){ console.error('Actualización de pago bloqueada por permisos (0 filas afectadas) para cuenta', id); return false; }
+  return true;
+}
+
+// Agrega comprobantes de pago a una cuenta ya pagada (los que faltaron al marcarla).
+export async function agregarComprobantesPago(id, nuevos, por){
+  const { data: actual } = await supabase.from('cuentas_cobro').select('historial, comprobantes_pago').eq('id', id).single();
+  const historial = [...(actual?.historial||[]), {accion: `Comprobante de pago agregado (${nuevos.map(n=>n.nombre).join(', ')})`, por, fecha:new Date().toISOString()}];
+  const { data, error } = await supabase.from('cuentas_cobro').update({ comprobantes_pago: [...(actual?.comprobantes_pago||[]), ...nuevos], historial }).eq('id', id).select('id');
+  if(error || !data?.length){ console.error('Error guardando comprobante de pago:', error); return false; }
   return true;
 }
 
