@@ -48,7 +48,7 @@ function ComprobantePagoModal({ cuenta, usuario, marcar, onClose, onListo }) {
     <div style={{ position: "fixed", inset: 0, background: "#0008", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1100, padding: 12 }}>
       <div style={{ background: C.bgCard, borderRadius: 16, padding: 22, maxWidth: 480, width: "100%" }}>
         <h3 style={{ color: C.blue, margin: "0 0 6px" }}>🧾 {marcar ? "Marcar como pagada" : "Comprobante de pago"}</h3>
-        <div style={{ color: C.muted, fontSize: 13, marginBottom: 12 }}>{cuenta.proveedor} · {cuenta.concepto} · {fmt(cuenta.valor_final_pagar ?? cuenta.valor)}<br />Sube el comprobante de la transferencia. Lo verá el ingeniero que creó la cuenta.</div>
+        <div style={{ color: C.muted, fontSize: 13, marginBottom: 12 }}>{cuenta.proveedor} · {cuenta.concepto} · {fmt(cuenta.valor_final_pagar ?? cuenta.valor)}<br />Sube el comprobante de la transferencia. Lo verán los ingenieros y directivos del proyecto en la pestaña Pagos.</div>
         {(cuenta.comprobantes_pago || []).map((c, i) => <div key={i} style={{ fontSize: 12.5 }}><a href={c.url} target="_blank" rel="noreferrer">🧾 {c.nombre}</a></div>)}
         <input type="file" multiple accept="application/pdf,image/*" onChange={(e) => setArchivos([...e.target.files])} style={{ marginTop: 8, fontSize: 13 }} />
         {error && <div style={{ color: C.danger, fontSize: 12.5, marginTop: 8 }}>{error}</div>}
