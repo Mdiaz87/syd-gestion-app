@@ -43,7 +43,7 @@ export function Modal({ titulo, children, onClose, ancho = 760 }) {
 
 export function Alertas({ alertas, max = 8, vacio = "Sin alertas" }) {
   if (!alertas.length) return <div style={{ color: C.green, fontSize: 13 }}>✅ {vacio}</div>;
-  const ico = { rfi: "❓", poliza: "📄", arl: "🦺", compromiso: "🤝", pedido: "📦", atraso: "⏰", cobro: "💸", sobrecosto: "🔴", diario: "📝", inicio: "🚧" };
+  const ico = { rfi: "❓", poliza: "📄", arl: "🦺", compromiso: "🤝", pedido: "📦", atraso: "⏰", cobro: "💸", sobrecosto: "🔴", diario: "📝", inicio: "🚧", mora: "💰", escritura: "📜", obra: "🏗️" };
   return (
     <div style={{ display: "grid", gap: 3 }}>
       {alertas.slice(0, max).map((a, i) => <div key={i} style={{ fontSize: 12.5, color: a.nivel === "alta" ? C.danger : C.warn }}>{ico[a.tipo] || "⚠️"} {a.texto}</div>)}

@@ -270,3 +270,79 @@ export function proponerDesdeTexto(texto, catalogo) {
     .slice(0, 12)
     .map(({ c }) => ({ catalogo: c, cantidad: area && c.unidad === "m²" ? Math.round(area * 100) / 100 : "" }));
 }
+
+// ── MI CASA CON SYD ───────────────────────────────────────────────────────────
+// Casa financiada al 0%: la construcción arranca cuando el cliente paga el
+// umbral_pct del valor total del contrato (lote + casa). Se calcula cuánto
+// lleva, la mora (lo que debía haber pagado de la casa hasta hoy menos lo
+// pagado) y cuándo llegará al umbral:
+//   - según plan: si se pone al día y sigue el plan.
+//   - a su ritmo: si sigue pagando una cuota por mes sin ponerse al día.
+// La alerta sale 30 días antes de la fecha "a su ritmo".
+const addDias = (iso, d) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
+const addMeses = (iso, m) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + m); return x.toISOString().slice(0, 10); };
+
+export function estadoCasa(casa, pagos = [], hoy) {
+  const plan = [...(casa.plan || [])].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  const valorCasa = n(casa.valor_casa_actualizado) || n(casa.valor_casa);
+  const totalContrato = n(casa.valor_lote) + valorCasa;
+  const lote = n(casa.lote_pagado);
+  const pagadoCasa = pagos.reduce((s, p) => s + n(p.valor), 0);
+  const pagadoTotal = lote + pagadoCasa;
+  const pctPagado = totalContrato ? pagadoTotal / totalContrato * 100 : 0;
+  const umbral = n(casa.umbral_pct) || 56;
+  const umbralValor = r0(totalContrato * umbral / 100);
+  const faltaUmbral = Math.max(0, umbralValor - pagadoTotal);
+  const vencidas = plan.filter((c) => c.fecha < hoy);
+  const debidoHoy = vencidas.reduce((s, c) => s + n(c.valor), 0);
+  const vencido = Math.max(0, r0(debidoHoy - pagadoCasa));
+  // Cuotas vencidas sin cubrir, de la más reciente hacia atrás.
+  let resto = vencido; const cuotasMora = [];
+  for (let i = vencidas.length - 1; i >= 0 && resto > 1; i--) { cuotasMora.unshift(vencidas[i]); resto -= n(vencidas[i].valor); }
+  const ultimoPago = pagos.map((p) => p.fecha).sort().pop() || null;
+  const saldoCasa = Math.max(0, valorCasa - pagadoCasa);
+  // Fecha según plan: primera cuota del plan en que lote + acumulado del plan llega al umbral.
+  let acum = 0, fechaPlan = null;
+  for (const c of plan) { acum += n(c.valor); if (lote + acum >= umbralValor - 1) { fechaPlan = c.fecha; break; } }
+  // A su ritmo: lo pagado + las cuotas futuras, una por fecha.
+  let fechaRitmo = faltaUmbral <= 0 ? hoy : null;
+  if (!fechaRitmo) { let a = pagadoTotal; const mesUlt = ultimoPago ? ultimoPago.slice(0, 7) : ""; for (const c of plan.filter((c) => c.fecha >= hoy && c.fecha.slice(0, 7) > mesUlt)) { a += n(c.valor); if (a >= umbralValor - 1) { fechaRitmo = c.fecha; break; } } }
+  const fechaAlerta = fechaRitmo && faltaUmbral > 0 ? addDias(fechaRitmo, -30) : null;
+  const finConstruccion = fechaRitmo ? addMeses(fechaRitmo, n(casa.plazo_meses) || 6) : null;
+
+  const alertas = [];
+  const activa = ["recaudo", "lista"].includes(casa.estado);
+  if (activa && faltaUmbral <= 0) alertas.push({ nivel: "alta", tipo: "inicio", texto: `Ya pagó el ${pctPagado.toFixed(1)}% del contrato (umbral ${umbral}%): aprobar el inicio de la construcción` });
+  else if (activa && fechaAlerta && hoy >= fechaAlerta) alertas.push({ nivel: "alta", tipo: "inicio", texto: `Llegaría al ${umbral}% el ${fechaRitmo}: preparar el inicio de la construcción (diseño, presupuesto, licencia, cuadrilla)` });
+  if (["recaudo", "lista", "aprobada", "construccion"].includes(casa.estado) && cuotasMora.length) {
+    alertas.push(cuotasMora.length > 3
+      ? { nivel: "alta", tipo: "mora", texto: `${cuotasMora.length} cuotas vencidas (${r0(vencido).toLocaleString("es-CO")}): más de 3, el contrato permite terminarlo por justa causa o recalcular` }
+      : { nivel: "media", tipo: "mora", texto: `${cuotasMora.length} cuota(s) vencida(s) por ${r0(vencido).toLocaleString("es-CO")}` });
+  }
+  if (activa && casa.fecha_escritura && finConstruccion && finConstruccion > casa.fecha_escritura)
+    alertas.push({ nivel: "media", tipo: "escritura", texto: `La escritura está pactada para el ${casa.fecha_escritura} y la casa terminaría hacia ${finConstruccion}: revisar la fecha con Jurídica` });
+  if (casa.estado === "aprobada" && !casa.obra_id) alertas.push({ nivel: "media", tipo: "obra", texto: "Inicio aprobado: crear la obra en Obras externas" });
+  return { totalContrato, valorCasa, pagadoCasa, pagadoTotal, pctPagado, umbral, umbralValor, faltaUmbral, debidoHoy, vencido, cuotasMora, ultimoPago, saldoCasa, fechaPlan, fechaRitmo, fechaAlerta, finConstruccion, alertas };
+}
+
+// Estado de cada cuota del plan: los pagos se aplican a la cuota más antigua.
+export function planConEstado(plan = [], pagadoCasa = 0, hoy) {
+  let acumPlan = 0;
+  return [...plan].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map((c, i) => {
+    const antes = acumPlan; acumPlan += n(c.valor);
+    const cubierto = Math.max(0, Math.min(n(c.valor), pagadoCasa - antes));
+    const estado = cubierto >= n(c.valor) - 1 ? "pagada" : c.fecha < hoy ? "vencida" : cubierto > 0 ? "parcial" : "pendiente";
+    return { ...c, n: c.n ?? i + 1, acumulado: acumPlan, cubierto, estado };
+  });
+}
+
+// Genera cuotas mensuales iguales (la última ajusta el redondeo si se da el total).
+export function generarCuotas({ cantidad, valor, desde, concepto = "Cuota", total = null, numeroInicial = 1 }) {
+  const out = [];
+  for (let i = 0; i < cantidad; i++) {
+    const d = new Date(`${desde}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + i);
+    out.push({ n: numeroInicial + i, concepto: `${concepto} ${numeroInicial + i}`, fecha: d.toISOString().slice(0, 10), valor: r0(valor) });
+  }
+  if (total != null && out.length) out[out.length - 1].valor = r0(total - r0(valor) * (cantidad - 1));
+  return out;
+}

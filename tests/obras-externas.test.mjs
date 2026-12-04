@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, proponerDesdeTexto, programadoPct, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC } from "../src/lib/obrasCalc.js";
+import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, proponerDesdeTexto, programadoPct, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC, estadoCasa } from "../src/lib/obrasCalc.js";
 
 // Costos y precio de venta
 const it = { costo_mo: 10000, costo_material: 5000, cantidad: 100, capitulo: "Pañetes", descripcion: "Pañete" };
@@ -110,4 +110,28 @@ assert.equal(totalesOC(aiu, [{ cantidad: 10, precio_unitario: 100000 }]).total, 
 const obraSinOC = { estado: "por_iniciar", forma_precio: "aiu" };
 assert.ok(alertasObra(obraSinOC, { items: itsOC, compras: [] }, "2026-12-03").some((a) => a.tipo === "oc" && a.nivel === "alta"));
 assert.ok(alertasObra({ estado: "en_ejecucion", forma_precio: "aiu" }, { items: itsOC, compras }, "2026-12-03").some((a) => a.tipo === "oc" && a.texto.includes("2 actividad")));
+// Mi Casa con SYD: caso real Vivante Lote 14 Mz R (estado de cuenta 1-dic-2026)
+const planR14 = [{ fecha: "2024-12-12", valor: 5000000 }, { fecha: "2025-01-15", valor: 10333333 }, { fecha: "2025-02-15", valor: 10333333 }, { fecha: "2025-03-15", valor: 10333333 }];
+for (let i = 0; i < 57; i++) { const d = new Date(Date.UTC(2025, 3 + i, 15)); planR14.push({ fecha: d.toISOString().slice(0, 10), valor: i === 56 ? 5684241 : 5684210 }); }
+const casaR14 = { valor_lote: 42750000, lote_pagado: 42750000, valor_casa: 360000000, umbral_pct: 56, plazo_meses: 6, estado: "recaudo", fecha_escritura: "2027-09-05", plan: planR14 };
+const pagosR14 = [{ fecha: "2026-11-10", valor: 126947359 }];
+const ec = estadoCasa(casaR14, pagosR14, "2026-12-04");
+assert.equal(ec.totalContrato, 402750000);
+assert.equal(ec.umbralValor, 225540000);
+assert.equal(ec.vencido, 22736840);
+assert.equal(ec.cuotasMora.length, 4);
+assert.equal(ec.pctPagado.toFixed(2), "42.13");
+assert.equal(ec.fechaPlan, "2027-05-15");      // al día con el plan
+assert.equal(ec.fechaRitmo, "2027-09-15");     // sin ponerse al día
+assert.equal(ec.fechaAlerta, "2027-08-16");
+assert.ok(ec.alertas.some((a) => a.tipo === "mora" && a.nivel === "alta"));
+assert.ok(ec.alertas.some((a) => a.tipo === "escritura"));
+assert.ok(!ec.alertas.some((a) => a.tipo === "inicio"));
+// Sigue pagando una cuota al mes (dic-26 a ago-27): el 20-ago-2027 ya debe salir la alerta de inicio.
+const pagosRitmo = [...pagosR14, ...Array.from({ length: 9 }, (_, i) => ({ fecha: new Date(Date.UTC(2026, 11 + i, 10)).toISOString().slice(0, 10), valor: 5684210 }))];
+const ecAgo = estadoCasa(casaR14, pagosRitmo, "2027-08-20");
+assert.equal(ecAgo.fechaRitmo, "2027-09-15");
+assert.ok(ecAgo.alertas.some((a) => a.tipo === "inicio"));
+assert.ok(!estadoCasa(casaR14, pagosRitmo, "2027-08-10").alertas.some((a) => a.tipo === "inicio"));
+assert.ok(estadoCasa(casaR14, [{ fecha: "2026-12-01", valor: 182790000 }], "2026-12-04").alertas.some((a) => a.texto.startsWith("Ya pagó")));
 console.log("obras-externas: OK");

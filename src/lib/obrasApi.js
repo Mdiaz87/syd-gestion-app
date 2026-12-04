@@ -114,6 +114,16 @@ export async function loadResumenObras() {
   return { obras, porObra };
 }
 
+// ── MI CASA CON SYD ───────────────────────────────────────────────────────────
+// Casas que SYD construye a sus clientes de lotes; el pago se sigue por casa.
+export async function loadCasas() {
+  const [casas, pagos] = await Promise.all([listar("oe_casas", { orden: "created_at" }), listar("oe_casa_pagos", { orden: "fecha" })]);
+  if (!casas) return null;
+  const porCasa = Object.fromEntries(casas.map((c) => [c.id, []]));
+  (pagos || []).forEach((p) => porCasa[p.casa_id]?.push(p));
+  return { casas, porCasa };
+}
+
 // ── ÓRDENES DE COMPRA ─────────────────────────────────────────────────────────
 // "Enviar al cliente": la base genera el enlace único (vence en 30 días).
 export async function enviarOC(id) {

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { C } from "../../lib/constants.js";
-import { loadResumenObras, loadClientes, loadCotizaciones, guardar, borrar } from "../../lib/obrasApi.js";
+import { loadResumenObras, loadClientes, loadCotizaciones, loadCasas, guardar, borrar } from "../../lib/obrasApi.js";
+import { MiCasa, alertasCasas } from "./MiCasa.jsx";
 import { avanceObra, finanzasObra, alertasObra } from "../../lib/obrasCalc.js";
 import { Cotizaciones, numeroCot, CAMPOS_CLIENTE } from "./Cotizaciones.jsx";
 import { Catalogo } from "./Catalogo.jsx";
@@ -42,16 +43,19 @@ function TarjetaObra({ x, cliente, onClick }) {
 export function ResumenObrasExternas({ onAbrir }) {
   const [r, setR] = useState(null);
   const [cots, setCots] = useState([]);
-  useEffect(() => { loadResumenObras().then(setR); loadCotizaciones().then((c) => setCots(c || [])); }, []);
+  const [casas, setCasas] = useState(null);
+  const [cli, setCli] = useState([]);
+  useEffect(() => { loadResumenObras().then(setR); loadCotizaciones().then((c) => setCots(c || [])); loadCasas().then(setCasas); loadClientes().then((c) => setCli(c || [])); }, []);
   if (!r) return null;
+  const alCasas = alertasCasas(casas, Object.fromEntries(cli.map((c) => [c.id, c.nombre])));
   const filas = resumirObras(r).filter((x) => ["por_iniciar", "en_ejecucion", "suspendida"].includes(x.obra.estado));
   const enviadas = cots.filter((c) => c.estado === "enviada");
-  if (!filas.length && !enviadas.length) return null;
-  const alertas = filas.flatMap((x) => x.alertas.map((a) => ({ ...a, texto: `${x.obra.nombre}: ${a.texto}` })));
+  if (!filas.length && !enviadas.length && !alCasas.length) return null;
+  const alertas = [...alCasas.filter((a) => a.nivel === "alta"), ...filas.flatMap((x) => x.alertas.map((a) => ({ ...a, texto: `${x.obra.nombre}: ${a.texto}` }))), ...alCasas.filter((a) => a.nivel !== "alta")];
   const porCobrar = filas.reduce((s, x) => s + x.fin.cobradoSinPagar, 0);
   return (
     <div onClick={onAbrir} style={{ cursor: onAbrir ? "pointer" : "default", background: (alertas.length ? C.warn : C.green) + "0c", border: `1px solid ${alertas.length ? C.warn : C.green}44`, borderRadius: 12, padding: 16, marginBottom: 24 }}>
-      <div style={{ color: C.blue, fontWeight: 800, fontSize: 14, marginBottom: 10 }}>🏗️ Obras externas — {filas.length} obra{filas.length === 1 ? "" : "s"} activa{filas.length === 1 ? "" : "s"} · {enviadas.length} cotizaci{enviadas.length === 1 ? "ón" : "ones"} esperando respuesta</div>
+      <div style={{ color: C.blue, fontWeight: 800, fontSize: 14, marginBottom: 10 }}>🏗️ Obras externas — {filas.length} obra{filas.length === 1 ? "" : "s"} activa{filas.length === 1 ? "" : "s"} · {enviadas.length} cotizaci{enviadas.length === 1 ? "ón" : "ones"} esperando respuesta{casas?.casas?.length ? ` · ${casas.casas.filter((c) => !["entregada", "desistida"].includes(c.estado)).length} casa(s) Mi Casa con SYD` : ""}</div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: alertas.length ? 10 : 0 }}>
         <Kpi label="Contratado en obras activas" valor={$(filas.reduce((s, x) => s + x.fin.contrato, 0))} />
         <Kpi label="Actas sin pagar" valor={$(porCobrar)} color={porCobrar > 0 ? C.warn : C.green} />
@@ -69,9 +73,10 @@ export function ObrasExternas({ usuario, usuarios }) {
   const [cots, setCots] = useState([]);
   const [obraAbierta, setObraAbierta] = useState(null);
   const [verTerminadas, setVerTerminadas] = useState(false);
+  const [casas, setCasas] = useState(null);
   const cargar = async () => {
-    const [res, cl, ct] = await Promise.all([loadResumenObras(), loadClientes(), loadCotizaciones()]);
-    setR(res || { obras: [], porObra: {} }); setClientes(cl || []); setCots(ct || []);
+    const [res, cl, ct, cs] = await Promise.all([loadResumenObras(), loadClientes(), loadCotizaciones(), loadCasas()]);
+    setR(res || { obras: [], porObra: {} }); setClientes(cl || []); setCots(ct || []); setCasas(cs);
   };
   useEffect(() => { cargar(); }, []);
   const irObra = (id) => { setObraAbierta(id); setTab("obras"); };
@@ -79,7 +84,9 @@ export function ObrasExternas({ usuario, usuarios }) {
   const filas = resumirObras(r);
   const activas = filas.filter((x) => ["por_iniciar", "en_ejecucion", "suspendida"].includes(x.obra.estado));
   const enviadas = cots.filter((c) => c.estado === "enviada");
-  const alertas = activas.flatMap((x) => x.alertas.map((a) => ({ ...a, texto: `${x.obra.nombre}: ${a.texto}` })));
+  const alertas = [...activas.flatMap((x) => x.alertas.map((a) => ({ ...a, texto: `${x.obra.nombre}: ${a.texto}` }))), ...alertasCasas(casas, clientePor)]
+    .sort((a, b) => (a.nivel === "alta" ? 0 : 1) - (b.nivel === "alta" ? 0 : 1));
+  const casasVivas = (casas?.casas || []).filter((c) => !["entregada", "desistida"].includes(c.estado)).length;
 
   return (
     <div>
@@ -88,7 +95,7 @@ export function ObrasExternas({ usuario, usuarios }) {
         <span style={{ color: C.muted, fontSize: 12 }}>Construcción para terceros · contrata SYD Inversiones</span>
       </div>
       <div style={{ marginTop: 10 }}>
-        <SubTabs tabs={[["panel", "📊 Panel"], ["cotizaciones", `🧾 Cotizaciones${enviadas.length ? ` (${enviadas.length})` : ""}`], ["obras", `🏗️ Obras (${activas.length})`], ["catalogo", "💲 Lista de precios"], ["clientes", `👤 Clientes (${clientes.length})`]]}
+        <SubTabs tabs={[["panel", "📊 Panel"], ["cotizaciones", `🧾 Cotizaciones${enviadas.length ? ` (${enviadas.length})` : ""}`], ["obras", `🏗️ Obras (${activas.length})`], ["casas", `🏠 Mi Casa con SYD${casasVivas ? ` (${casasVivas})` : ""}`], ["catalogo", "💲 Lista de precios"], ["clientes", `👤 Clientes (${clientes.length})`]]}
           activo={tab} onChange={(t) => { setTab(t); if (t !== "obras") setObraAbierta(null); }} />
       </div>
       {!r ? <div style={{ color: C.muted }}>Cargando...</div> : <>
@@ -102,7 +109,7 @@ export function ObrasExternas({ usuario, usuarios }) {
               <Kpi label="Utilidad presupuestada" valor={$(activas.reduce((s, x) => s + x.fin.utilidadPresupuestada, 0))} color={C.green} />
             </div>
             <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: 16, marginBottom: 14 }}>
-              <div style={{ color: C.blue, fontWeight: 800, marginBottom: 8 }}>Alertas de las obras</div>
+              <div style={{ color: C.blue, fontWeight: 800, marginBottom: 8 }}>Alertas de las obras y de Mi Casa con SYD</div>
               <Alertas alertas={alertas} max={15} vacio={activas.length ? "Todo en orden" : "No hay obras activas"} />
             </div>
             {enviadas.length > 0 && (
@@ -139,6 +146,7 @@ export function ObrasExternas({ usuario, usuarios }) {
               </div>
               {!(verTerminadas ? filas : activas).length && <div style={{ color: C.muted, fontSize: 13 }}>No hay obras todavía. Gana una cotización y créala desde ahí.</div>}
             </div>)}
+        {tab === "casas" && <MiCasa usuario={usuario} onIrObra={(id) => { cargar(); irObra(id); }} onCambio={() => loadCasas().then(setCasas)} />}
         {tab === "catalogo" && <Catalogo />}
         {tab === "clientes" && (
           <Registros titulo="Clientes" ayuda="Datos de cada cliente. Sus cotizaciones y obras se ven abajo de su nombre."
