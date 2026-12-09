@@ -94,8 +94,8 @@ const TD = "padding:7px 10px;font-size:13px;color:#1a2233;border-bottom:1px soli
 // Resumen ordenado (Miguel, 2026-11-19: "que llegue más organizado"): arriba
 // el total y cuántos tiene cada responsable; después un bloque por proyecto
 // con sus pendientes (qué, detalle, responsable), lo que no se cumplió del
-// plan de la semana pasada y, solo para Directivos, las alertas de
-// presupuesto.
+// plan de la semana pasada y las alertas de presupuesto (Directivos: todas;
+// responsables: solo las de sus proyectos).
 function resumenHtml(pendientes: Pendiente[], plan: Linea[], presupuesto: Linea[], sinCorreo: Pendiente[], nombreDe: (id: string | null) => string, paraDirectivos: boolean) {
   const proyectos = [...new Set([...pendientes.map(p => p.project), ...plan.map(l => l.project), ...presupuesto.map(l => l.project)])];
   const cuenta = (proj: string) => pendientes.filter(p => p.project === proj).length;
@@ -233,8 +233,22 @@ Deno.serve(async (req) => {
     const correos: { destinatarios: string[]; asunto: string; html: string }[] = [];
     const asunto = `SYD Técnica — ${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"} de informes y planes`;
     if (pendientes.length || lineasPlan.length) {
+      // Miguel, 2026-12-09: a cada responsable le llega también la parte de
+      // presupuesto de SUS proyectos (donde es ingeniero o coordinador
+      // responsable, su proyecto asignado o donde tiene pendientes). Un correo
+      // por persona; varios usuarios con el mismo correo se juntan.
       const equipo = responsables.filter(c => !directivos.includes(c));
-      if (equipo.length) correos.push({ destinatarios: equipo, asunto, html: resumenHtml(pendientes, lineasPlan, [], sinCorreo, nombreDe, false) });
+      for (const correo of equipo) {
+        const ids = (perfiles || []).filter((p: { id: string }) => correoDe.get(p.id) === correo).map((p: { id: string }) => p.id);
+        const susProyectos = new Set<string>([
+          // deno-lint-ignore no-explicit-any
+          ...(obligaciones || []).filter((o: any) => ids.includes(o.coord_responsable) || ids.includes(o.ing_responsable)).map((o: any) => o.project),
+          // deno-lint-ignore no-explicit-any
+          ...ids.flatMap((id: string) => (perfil.get(id) as any)?.proyecto_asignado || []),
+          ...pendientes.filter(p => p.responsableId && ids.includes(p.responsableId)).map(p => p.project),
+        ]);
+        correos.push({ destinatarios: [correo], asunto, html: resumenHtml(pendientes, lineasPlan, lineasPresupuesto.filter(l => susProyectos.has(l.project)), sinCorreo, nombreDe, false) });
+      }
     }
     if ((pendientes.length || lineasPlan.length || lineasPresupuesto.length) && directivos.length) {
       correos.push({ destinatarios: directivos, asunto, html: resumenHtml(pendientes, lineasPlan, lineasPresupuesto, sinCorreo, nombreDe, true) });
