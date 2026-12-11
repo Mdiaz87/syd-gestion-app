@@ -57,7 +57,7 @@ Deno.serve(async (req) => {
     if (req.headers.get("x-webhook-secret") !== Deno.env.get("APROBACION_GERENCIA_CALLBACK_SECRET")) {
       return new Response(JSON.stringify({ ok: false, error: "No autorizado" }), { status: 401 });
     }
-    const { referenciaExterna, decision, motivo, fechaPago, etapa, datos } = await req.json();
+    const { referenciaExterna, decision, motivo, fechaPago, etapa, datos, comprobantes } = await req.json();
     if (!referenciaExterna || !["aprobado", "devuelto", "rechazado", "pagado", "avance"].includes(decision)) {
       return new Response(JSON.stringify({ ok: false, error: "Falta referenciaExterna o decision inválida" }), { status: 400 });
     }
@@ -81,15 +81,25 @@ Deno.serve(async (req) => {
     const ahora = new Date().toISOString();
 
     if (decision === "pagado") {
+      // Comprobantes que Tesorería subió en Gestión (pedido de Kelly, 11-dic):
+      // llegan con el aviso, o en un aviso repetido cuando se suben después de
+      // registrar el pago. Se agregan sin repetir los que ya están (por url).
+      const ya = new Set((cuenta.comprobantes_pago || []).map((c: any) => c?.url));
+      const nuevos = (Array.isArray(comprobantes) ? comprobantes : [])
+        .filter((c: any) => c && typeof c.url === "string" && c.url && !ya.has(c.url))
+        .map((c: any) => ({ nombre: String(c.nombre || "Comprobante de pago"), url: c.url, subido_por: "Tesorería (SYD Gestión)", fecha: c.fecha || ahora }));
       if (cuenta.pago_realizado) {
-        return new Response(JSON.stringify({ ok: true, nota: "Ya estaba marcada como pagada." }), { status: 200 });
+        if (!nuevos.length) return new Response(JSON.stringify({ ok: true, nota: "Ya estaba marcada como pagada." }), { status: 200 });
+        const historialComp = [...(cuenta.historial || []), { accion: `Comprobante de pago agregado (${nuevos.map((c: any) => c.nombre).join(", ")})`, detalle: "Subido por Tesorería en SYD Gestión", por: "Tesorería (SYD Gestión)", fecha: ahora }];
+        { const { error: eUpd } = await supabase.from("cuentas_cobro").update({ comprobantes_pago: [...(cuenta.comprobantes_pago || []), ...nuevos], historial: historialComp }).eq("id", cuentaId); if (eUpd) throw new Error(`No se pudo guardar la cuenta ${cuentaId}: ${eUpd.message}`); }
+        return new Response(JSON.stringify({ ok: true, comprobantes: nuevos.length }), { status: 200 });
       }
       // "Marcado como pagado" es la acción que lee la columna Pago para
       // mostrar la fecha. fechaPago llega como día (AAAA-MM-DD): mediodía de
       // Colombia para que no se corra un día al mostrarla.
       const fecha = fechaPago ? `${fechaPago}T17:00:00.000Z` : ahora;
-      const historialPago = [...(cuenta.historial || []), { accion: "Marcado como pagado", detalle: "Pago registrado por Tesorería en SYD Gestión", por: "Tesorería (SYD Gestión)", fecha }];
-      { const { error: eUpd } = await supabase.from("cuentas_cobro").update({ pago_realizado: true, historial: historialPago }).eq("id", cuentaId); if (eUpd) throw new Error(`No se pudo guardar la cuenta ${cuentaId}: ${eUpd.message}`); }
+      const historialPago = [...(cuenta.historial || []), { accion: nuevos.length ? `Marcado como pagado (con comprobante)` : "Marcado como pagado", detalle: "Pago registrado por Tesorería en SYD Gestión", por: "Tesorería (SYD Gestión)", fecha }];
+      { const { error: eUpd } = await supabase.from("cuentas_cobro").update({ pago_realizado: true, historial: historialPago, ...(nuevos.length ? { comprobantes_pago: [...(cuenta.comprobantes_pago || []), ...nuevos] } : {}) }).eq("id", cuentaId); if (eUpd) throw new Error(`No se pudo guardar la cuenta ${cuentaId}: ${eUpd.message}`); }
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }
 
