@@ -208,7 +208,7 @@ export async function loadCuentasCobro(){
   return data || [];
 }
 
-export async function crearCuentaCobro({project, empresa, centroCosto, categoria, subcategoria, proveedor, concepto, cantidad, unidad, valor, observaciones, soportes, autor, autorId, partidaLinaje}){
+export async function crearCuentaCobro({project, empresa, centroCosto, categoria, subcategoria, proveedor, concepto, cantidad, unidad, valor, observaciones, soportes, autor, autorId, partidaLinaje, tipoSoporte}){
   const row = {
     id: Date.now(),
     project, empresa: empresa||null, centro_costo: centroCosto||null, categoria: categoria||null, subcategoria: subcategoria||null, proveedor, concepto,
@@ -217,6 +217,7 @@ export async function crearCuentaCobro({project, empresa, centroCosto, categoria
     valor: +valor||0,
     observaciones: observaciones||null,
     soportes: soportes||[],
+    tipo_soporte: tipoSoporte||null,
     partida_linaje: partidaLinaje||null,
     estado: 'pendiente_contable',
     autor, autor_id: autorId,
@@ -270,7 +271,7 @@ export async function agregarComprobantesPago(id, nuevos, por){
 // Usada por el Ingeniero (autor) para corregir su propia cuenta antes de que
 // se apruebe. Si estaba "devuelto", la reenvía (vuelve a "pendiente_contable"
 // para que pase de nuevo por la revisión de contabilidad).
-export async function actualizarCuentaCobro(id, {project, empresa, centroCosto, categoria, subcategoria, proveedor, concepto, cantidad, unidad, valor, observaciones, soportes, partidaLinaje}, editor, estabaDevuelto){
+export async function actualizarCuentaCobro(id, {project, empresa, centroCosto, categoria, subcategoria, proveedor, concepto, cantidad, unidad, valor, observaciones, soportes, partidaLinaje, tipoSoporte}, editor, estabaDevuelto){
   const { data: actual } = await supabase.from('cuentas_cobro').select('historial').eq('id', id).single();
   const accion = estabaDevuelto ? 'Corregido y reenviado' : 'Editado';
   const historial = [...(actual?.historial||[]), {accion, por:editor, fecha:new Date().toISOString()}];
@@ -281,6 +282,7 @@ export async function actualizarCuentaCobro(id, {project, empresa, centroCosto, 
     valor: +valor||0,
     observaciones: observaciones||null,
     soportes: soportes||[],
+    tipo_soporte: tipoSoporte||null,
     partida_linaje: partidaLinaje||null,
     estado: estabaDevuelto ? 'pendiente_contable' : undefined,
     historial,

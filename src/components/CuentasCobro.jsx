@@ -81,6 +81,18 @@ const fechaCorta = (iso) => iso ? new Date(iso).toLocaleDateString("es-CO") : "�
 // y en Colombia se mostraría un día antes.
 const fechaDia = (d) => d ? new Date(`${d}T00:00:00`).toLocaleDateString("es-CO") : "—";
 
+// Tipo de soporte que el ingeniero sube al radicar (pedido de Miguel, 15-dic).
+// Viaja a SYD Gestión con la legalización: allá Contabilidad decide si el
+// soporte de la solicitud basta para legalizar o si hace falta la factura.
+const TIPOS_SOPORTE = [
+  { valor: "CUENTA DE COBRO", label: "Cuenta de cobro (persona natural)" },
+  { valor: "FACTURA", label: "Factura electrónica ya emitida" },
+  { valor: "COTIZACION", label: "Cotización (la factura llega después)" },
+  { valor: "ORDEN DE COMPRA", label: "Orden de compra (la factura llega después)" },
+  { valor: "ANTICIPO", label: "Anticipo (el soporte llega después)" },
+  { valor: "REEMBOLSO CAJA MENOR", label: "Reembolso de caja menor (con los recibos)" },
+];
+
 // Legalizaciones pendientes del usuario según los avisos de Recaudo y Cartera
 // (tabla legalizaciones_alertas_externas, una fila por cuenta y evento).
 // "bloqueada" pesa más que "por_vencer"; deja de contar en cuanto la cuenta
@@ -152,6 +164,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
   const [unidadOtro, setUnidadOtro] = useState(unidadInicial === "Otro" ? editando.unidad : "");
   const [valor, setValor] = useState(editando?.valor ?? "");
   const [observaciones, setObservaciones] = useState(editando?.observaciones || "");
+  const [tipoSoporte, setTipoSoporte] = useState(editando?.tipo_soporte || "");
   const [soportesExistentes, setSoportesExistentes] = useState(soportesDe(editando || {}));
   const [archivosNuevos, setArchivosNuevos] = useState([]);
   const [error, setError] = useState("");
@@ -200,7 +213,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
     setCategoria(""); setSubcategoria("");
     setProveedor(""); setConcepto(ACTIVIDADES_CATALOGO[0]); setConceptoOtro("");
     setCantidad(""); setUnidad(UNIDADES[0]); setUnidadOtro("");
-    setValor(""); setObservaciones(""); setArchivosNuevos([]); setSoportesExistentes([]);
+    setValor(""); setObservaciones(""); setTipoSoporte(""); setArchivosNuevos([]); setSoportesExistentes([]);
   };
 
   const submit = async () => {
@@ -215,6 +228,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
     if (!proveedor.trim()) { setError("⚠️ Escribe el proveedor/contratista."); return; }
     if (!conceptoFinal) { setError("⚠️ Escribe el concepto/actividad."); return; }
     if (!valor || +valor <= 0) { setError("⚠️ Ingresa un valor a pagar mayor a cero."); return; }
+    if (!tipoSoporte) { setError("⚠️ Escoge qué tipo de soporte estás subiendo."); return; }
     if (errorPartidas) { setError("⚠️ No se pudo cargar el presupuesto del proyecto. Revisa tu conexión y vuelve a intentar antes de enviar."); return; }
     if (opcionesPartida.length && !partidaLinaje) { setError("⚠️ Escoge la actividad del presupuesto a la que se carga esta cuenta."); return; }
 
@@ -236,14 +250,14 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
     if (editando) {
       ok = await actualizarCuentaCobro(editando.id, {
         project, empresa, centroCosto, categoria, subcategoria, proveedor: proveedor.trim(), concepto: conceptoFinal,
-        cantidad, unidad: unidadFinal, valor, observaciones: observaciones.trim(), soportes, partidaLinaje,
+        cantidad, unidad: unidadFinal, valor, observaciones: observaciones.trim(), soportes, partidaLinaje, tipoSoporte,
       }, usuario.nombre, editando.estado === "devuelto");
       cuentaId = editando.id;
     } else {
       cuentaId = await crearCuentaCobro({
         project, empresa, centroCosto, categoria, subcategoria, proveedor: proveedor.trim(), concepto: conceptoFinal,
         cantidad, unidad: unidadFinal, valor, observaciones: observaciones.trim(),
-        soportes, autor: usuario.nombre, autorId: usuario.id, partidaLinaje,
+        soportes, autor: usuario.nombre, autorId: usuario.id, partidaLinaje, tipoSoporte,
       });
       ok = !!cuentaId;
     }
@@ -366,6 +380,13 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
             {unidad === "Otro" && <input style={{ ...INP, marginTop: 6 }} value={unidadOtro} onChange={e => setUnidadOtro(e.target.value)} placeholder="Especifica" />}
           </div>
         </div>
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        <label style={{ color: C.muted, fontSize: 12 }}>Tipo de soporte que subes</label>
+        <select style={INP} value={tipoSoporte} onChange={e => setTipoSoporte(e.target.value)}>
+          <option value="">Escoge el tipo de soporte…</option>
+          {TIPOS_SOPORTE.map(t => <option key={t.valor} value={t.valor}>{t.label}</option>)}
+        </select>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
         <div>
