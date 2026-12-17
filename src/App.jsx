@@ -24,6 +24,8 @@ import { apiMensajes } from "./lib/mensajes.js";
 import { ActualizarDatos } from "./components/ActualizarDatos.jsx";
 import { sincronizarIngenieros } from "./lib/cajas.js";
 import { ObrasExternas, ResumenObrasExternas } from "./components/obras/ObrasExternas.jsx";
+import { ItaiEquipos } from "./components/ItaiEquipos.jsx";
+import { miAccesoItai } from "./lib/itaiApi.js";
 import { useEsCelular, armarSecciones, sinEmoji, MenuSeccion, BarraVolver, BarraSecciones, BarraLateral } from "./components/NavCelular.jsx";
 
 // ── APP ───────────────────────────────────────────────────────────────────────
@@ -34,6 +36,9 @@ export default function App(){
   const [directivoForm,setDirectivoForm]=useState("coord");
   const [reports,setReports]=useState([]);
   const [noLeidos,setNoLeidos]=useState(0);
+  // ITAI Equipos (17-dic): solo Miguel, Iván y Felipe (tabla itai_miembros).
+  const [accesoItai,setAccesoItai]=useState(null);
+  useEffect(()=>{ setAccesoItai(null); if(usuario) miAccesoItai(usuario.id).then(setAccesoItai); },[usuario?.id]);
   // Datos de contacto (2026-11-18): undefined = revisando, null = completos, objeto = falta algo.
   const [datosContacto,setDatosContacto]=useState(undefined);
   const revisarDatosContacto=()=>apiMensajes.datosPendientes()
@@ -233,7 +238,7 @@ export default function App(){
     ? [{id:"dashboard",label:"📊 Dashboard"},{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},...(usuario.proyectoAsignado?[]:[{id:"obras",label:"🏗️ Obras externas"}]),{id:"informes",label:"📁 Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"destinatarios",label:"📧 Destinatarios"},...(usuario.proyectoAsignado?[]:[{id:"equipo",label:"👥 Equipo"}])]
     : usuario.rol==="Ingeniero"
     ? [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"plan",label:"🗓️ Plan semanal"},{id:"presupuestos",label:"📐 Presupuestos"},{id:"obras",label:"🏗️ Obras externas"},{id:"informes",label:"📁 Ver Informes"},{id:"consultas",label:"🔍 Consultas"},{id:"pagos",label:"💳 Pagos"},{id:"caja",label:"💵 Mi caja"},{id:"nomina",label:"👷 Novedades de nómina"}]
-    : [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"informes",label:"📁 Ver Informes"}]), tabMensajes];
+    : [{id:"nuevo",label:"📝 Nuevo Informe"},{id:"informes",label:"📁 Ver Informes"}]), ...(accesoItai?[{id:"itai",label:"🚜 ITAI Equipos"}]:[]), tabMensajes];
   const irATab=(id)=>{setTab(id);setSelected(null);if(id!=="nuevo")setEditingReport(null);setVistaMenu(false);window.scrollTo(0,0);};
   const salir=async()=>{await supabase.auth.signOut();setUsuario(null);};
   const secciones=armarSecciones(tabs);
@@ -373,6 +378,7 @@ export default function App(){
       )}
         {tab==="presupuestos"&&(usuario.rol==="Directivo"||usuario.rol==="Ingeniero")&&<Presupuestos usuario={usuario} cuentas={cuentasCobro} reports={reports} onRefreshCuentas={async()=>setCuentasCobro(await loadCuentasCobro())}/>}
         {tab==="obras"&&(usuario.rol==="Directivo"||usuario.rol==="Ingeniero")&&!usuario.proyectoAsignado&&<ObrasExternas usuario={usuario} usuarios={usuarios}/>}
+        {tab==="itai"&&accesoItai&&<ItaiEquipos usuario={usuario} acceso={accesoItai}/>}
         {tab==="plan"&&(usuario.rol==="Directivo"||usuario.rol==="Ingeniero")&&<PlanSemanal reports={reports} usuario={usuario}/>}
         {tab==="nuevo"&&usuario.rol==="Ingeniero"&&!editingReport&&<ResumenAyer reports={reports} proyectosVisibles={usuario.proyectosACargo||proyectosVisibles} usuario={usuario} autoLeer={recienEntro}/>}
         {tab==="nuevo"&&ingCoord&&!editingReport&&(

@@ -24,7 +24,7 @@ export const sinEmoji = l => (l || "").replace(/^[^\p{L}\p{N}]+/u, "");
 const SECCIONES = [
   ["inicio", "Inicio", ["dashboard"]],
   ["informes", "Informes", ["nuevo", "informes", "plan"]],
-  ["obras", "Obras", ["presupuestos", "obras", "consultas"]],
+  ["obras", "Obras", ["presupuestos", "obras", "itai", "consultas"]],
   ["pagos", "Pagos", ["pagos", "caja", "nomina"]],
   ["mensajes", "Mensajes", ["mensajes"]],
   ["mas", "Más", ["destinatarios", "equipo"]]
