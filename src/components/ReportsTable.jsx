@@ -105,7 +105,7 @@ export function ReportsTable({reports,onSelect,onEdit,onDelete,usuario,destinata
                           <button onClick={()=>verImprimirInforme(r)} title="Ver / PDF" style={{...BTN_SM,color:C.blue,borderColor:C.blue}}>🖨️</button>
                           {gestionable&&<button onClick={()=>onEdit(r)} title="Editar" style={{...BTN_SM,color:C.blueMid,borderColor:C.blueMid}}>✏️</button>}
                           {gestionable&&<button onClick={()=>onDelete(r)} title="Eliminar" style={{...BTN_SM,color:C.danger,borderColor:C.danger}}>🗑️</button>}
-                          {usuario?.rol==="Directivo"&&(
+                          {usuario?.rol==="Directivo"&&gestionable&&(
                             reenviando[r.id]==="enviando"
                               ? <span style={{fontSize:11,color:C.muted}}>Enviando...</span>
                               : reenviando[r.id]==="ok"

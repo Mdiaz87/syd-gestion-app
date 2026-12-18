@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { SUPABASE_KEY } from "../../supabase.js";
+import { fechaCO } from "../../lib/obrasCalc.js";
 
 // Página pública (sin usuario) donde el CLIENTE revisa y aprueba o rechaza una
 // orden de compra de Obras externas. Se abre con /?oc=<token>.
 const URL_FN = "https://oznvuehmlorpnutwigtm.supabase.co/functions/v1/oe-oc-cliente";
 const pesos = (v) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Math.round(+v || 0));
 const cant = (v) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(+v || 0);
-const fechaLarga = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" }) : "");
+// En hora de Colombia: aprobado_at es un timestamp en UTC.
+const fechaLarga = (d) => (d ? new Date(`${fechaCO(d)}T12:00:00Z`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
 const AZUL = "#1b3a6b", GRIS = "#7a90b0", VERDE = "#2e8b57", ROJO = "#c0392b";
 const inp = { width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 8, border: "1px solid #cfd8e6", fontSize: 15, marginTop: 4 };
 

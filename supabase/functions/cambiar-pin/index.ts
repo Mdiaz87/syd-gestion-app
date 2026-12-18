@@ -17,6 +17,7 @@ Deno.serve(async (req) => {
     const { data: perfil } = await db.from("profiles").select("id, legacy_id").eq("id", user.id).single();
     if (!perfil) return json({ ok: false, error: "Perfil no encontrado" }, 404);
     const { error } = await db.auth.admin.updateUserById(user.id, { password: await passwordV2(perfil.legacy_id || perfil.id, pin) });
+    if (!error) await db.rpc("borrar_password_legado", { p_user_id: user.id }); // el PIN viejo deja de servir
     if (error) return json({ ok: false, error: error.message }, 500);
     return json({ ok: true });
   } catch (e) {

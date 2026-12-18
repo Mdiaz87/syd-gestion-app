@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { C, INP, BTN_SM } from "../../lib/constants.js";
-import { guardar, borrar, insertarVarios, loadObraCompleta, loadClientes, asistenteIA, enviarOC, enlaceOC } from "../../lib/obrasApi.js";
-import { avanceObra, finanzasObra, alertasObra, calcularActa, ejecutadoPorItem, cobradoPorItem, valorContrato, valorAnticipo, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC } from "../../lib/obrasCalc.js";
+import { guardar, borrar, insertarVarios, loadObraCompleta, loadClientes, asistenteIA, enviarOC, enlaceOC, casaEnConstruccion } from "../../lib/obrasApi.js";
+import { avanceObra, finanzasObra, alertasObra, calcularActa, ejecutadoPorItem, cobradoPorItem, valorContrato, valorAnticipo, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC, preciosParaCobro, fechaCO, addDias } from "../../lib/obrasCalc.js";
 import { htmlActa, htmlInformeCliente, htmlOrdenCompra, descargarPDF } from "../../lib/obrasPdf.js";
 import { comprimirFoto } from "../ui.jsx";
 import { Modal, Campo, Registros, Pill, Kpi, Alertas, SubTabs, btnPrimario, btnSec, $, n, pct, hoyCol, UNIDADES_OE } from "./comunes.jsx";
@@ -16,8 +16,9 @@ export const ESTADOS_OBRA = {
 const TIPOS_GASTO = [["material", "Materiales"], ["mano_obra", "Mano de obra"], ["subcontrato", "Subcontrato"], ["equipo", "Equipos"], ["transporte", "Transporte"], ["otro", "Otro"]];
 const ESTADOS_PEDIDO = { solicitado: ["Solicitado", C.warn], aprobado: ["Aprobado", C.blueMid], comprado: ["Comprado", C.blue], entregado: ["Entregado", C.green], rechazado: ["Rechazado", C.danger] };
 const ESTADOS_ACTA = { borrador: ["Borrador", C.muted], enviada: ["Enviada al cliente", C.warn], aprobada: ["Aprobada por el cliente", C.blueMid], pagada: ["Pagada", C.green] };
-const fecha = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00`).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "2-digit" }) : "—");
-const sumarDias = (iso, d) => { const x = new Date(`${iso}T00:00:00`); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
+// Fechas en hora de Colombia (aprobado_at, enviada_at… son timestamps en UTC).
+const fecha = (d) => (d ? new Date(`${fechaCO(d)}T12:00:00Z`).toLocaleDateString("es-CO", { day: "2-digit", month: "short", year: "2-digit", timeZone: "UTC" }) : "—");
+const sumarDias = addDias;
 const card = { background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: 16, marginBottom: 14 };
 
 // ── RESUMEN ───────────────────────────────────────────────────────────────────
@@ -88,14 +89,19 @@ function Cronograma({ obra, d, recargar }) {
   useEffect(() => { setItems(d.items); setSucio(false); }, [d.items]);
   const av = avanceObra(items, d.diarios, hoy);
   const f = finanzasObra(obra, items, d.gastos, d.actas);
-  const libre = obra.estado === "por_iniciar";
+  // Cantidades y precios se ajustan solo antes de que el cliente apruebe una OC:
+  // después, lo aprobado es lo que vale y los cambios van por Órdenes de cambio.
+  const conOCAprobada = tieneOC(d.compras);
+  const libre = obra.estado === "por_iniciar" && !conOCAprobada;
   const set = (i, k, v) => { setItems((xs) => xs.map((x, j) => (j === i ? { ...x, [k]: v } : x))); setSucio(true); };
   const guardarItems = async () => {
     for (const it of items) {
       const orig = d.items.find((x) => x.id === it.id);
-      const campos = ["fecha_inicio", "fecha_fin", "costo_unitario", "cantidad", "precio_unitario"];
+      const campos = ["fecha_inicio", "fecha_fin", "costo_unitario", ...(libre ? ["cantidad", "precio_unitario"] : [])];
       if (orig && campos.every((k) => String(orig[k] ?? "") === String(it[k] ?? ""))) continue;
-      if (!(await guardar("oe_obra_items", { id: it.id, fecha_inicio: it.fecha_inicio || null, fecha_fin: it.fecha_fin || null, costo_unitario: n(it.costo_unitario), cantidad: n(it.cantidad), precio_unitario: n(it.precio_unitario) }))) return;
+      const fila = { id: it.id, fecha_inicio: it.fecha_inicio || null, fecha_fin: it.fecha_fin || null, costo_unitario: n(it.costo_unitario) };
+      if (libre) { fila.cantidad = n(it.cantidad); fila.precio_unitario = n(it.precio_unitario); }
+      if (!(await guardar("oe_obra_items", fila))) return;
     }
     recargar();
   };
@@ -109,7 +115,7 @@ function Cronograma({ obra, d, recargar }) {
     <div>
       <div style={{ color: C.muted, fontSize: 12.5, marginBottom: 10 }}>
         Pon las fechas de cada actividad para tener el cronograma y las alertas de atraso. El avance sale de las cantidades que se registran en el diario de obra.
-        {!libre && " Cantidades y precios ya no se cambian aquí: los cambios de alcance van por Órdenes de cambio."}
+        {!libre && ` Cantidades y precios ya no se cambian aquí${conOCAprobada ? " (el cliente ya aprobó una orden de compra con estos valores)" : ""}: los cambios de alcance van por Órdenes de cambio.`}
       </div>
       <div style={{ overflowX: "auto", ...card, padding: 10 }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, minWidth: 980 }}>
@@ -410,19 +416,29 @@ function OrdenesCompra({ obra, d, cliente, esDirectivo, recargar }) {
 // ── ÓRDENES DE CAMBIO ─────────────────────────────────────────────────────────
 function OrdenesCambio({ obra, d, recargar }) {
   const [edit, setEdit] = useState(null);
+  const [aprobando, setAprobando] = useState(null);
   const valor = (o) => (o.items || []).reduce((s, x) => s + n(x.cantidad) * n(x.precio_unitario), 0);
   const nueva = () => setEdit({ obra_id: obra.id, numero: (d.ordenes.reduce((m, o) => Math.max(m, o.numero), 0) || 0) + 1, descripcion: "", motivo: "", dias_adicionales: 0, items: [{ capitulo: "Obra adicional", descripcion: "", unidad: "m²", cantidad: "", precio_unitario: "", costo_unitario: "" }], estado: "propuesta" });
   const setIt = (i, k, v) => setEdit((e) => ({ ...e, items: e.items.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
   const aprobar = async (o) => {
+    if (aprobando) return;
     const quien = prompt("¿Quién aprobó el cambio por parte del cliente? (nombre)");
     if (!quien) return;
-    const g = await guardar("oe_ordenes_cambio", { id: o.id, estado: "aprobada", aprobado_cliente_por: quien, aprobado_at: new Date().toISOString() });
-    if (!g) return;
-    const base = d.items.length;
-    await insertarVarios("oe_obra_items", o.items.filter((x) => x.descripcion && n(x.cantidad)).map((x, i) => ({ obra_id: obra.id, orden: base + i, capitulo: x.capitulo || "Obra adicional", descripcion: `${x.descripcion} (cambio ${o.numero})`, unidad: x.unidad, cantidad: n(x.cantidad), precio_unitario: n(x.precio_unitario), costo_unitario: n(x.costo_unitario), orden_cambio_id: o.id })));
-    if (n(o.dias_adicionales) && obra.fecha_fin) await guardar("oe_obras", { id: obra.id, fecha_fin: sumarDias(obra.fecha_fin, n(o.dias_adicionales)) });
-    recargar();
-    alert("Cambio aprobado: sus ítems quedaron en el presupuesto. Para poder ejecutarlos, haz la orden de compra y envíasela al cliente (pestaña Órdenes de compra).");
+    setAprobando(o.id);
+    try {
+      // Primero los ítems y solo si quedaron guardados se marca aprobada. Si un
+      // intento anterior ya los insertó (y falló al marcarla), no se repiten.
+      if (!d.items.some((x) => x.orden_cambio_id === o.id)) {
+        const base = d.items.length;
+        const ok = await insertarVarios("oe_obra_items", o.items.filter((x) => x.descripcion && n(x.cantidad)).map((x, i) => ({ obra_id: obra.id, orden: base + i, capitulo: x.capitulo || "Obra adicional", descripcion: `${x.descripcion} (cambio ${o.numero})`, unidad: x.unidad, cantidad: n(x.cantidad), precio_unitario: n(x.precio_unitario), costo_unitario: n(x.costo_unitario), orden_cambio_id: o.id })));
+        if (!ok) return;
+      }
+      const g = await guardar("oe_ordenes_cambio", { id: o.id, estado: "aprobada", aprobado_cliente_por: quien, aprobado_at: new Date().toISOString() });
+      if (!g) { recargar(); alert("Los ítems del cambio quedaron guardados, pero no se pudo marcar el cambio como aprobado. Vuelve a darle \"El cliente la aprobó\" (no se duplican)."); return; }
+      if (n(o.dias_adicionales) && obra.fecha_fin && !(await guardar("oe_obras", { id: obra.id, fecha_fin: sumarDias(obra.fecha_fin, n(o.dias_adicionales)) }))) alert("El cambio quedó aprobado, pero no se pudo correr la fecha de terminación. Ajústala en Resumen → Editar.");
+      recargar();
+      alert("Cambio aprobado: sus ítems quedaron en el presupuesto. Para poder ejecutarlos, haz la orden de compra y envíasela al cliente (pestaña Órdenes de compra).");
+    } finally { setAprobando(null); }
   };
   return (
     <div>
@@ -442,7 +458,7 @@ function OrdenesCambio({ obra, d, recargar }) {
           {o.estado === "propuesta" && <div style={{ display: "flex", gap: 6, marginTop: 8, justifyContent: "flex-end" }}>
             <button onClick={() => setEdit({ ...o })} style={btnSec(C.muted)}>✏️ Editar</button>
             <button onClick={async () => { if (await guardar("oe_ordenes_cambio", { id: o.id, estado: "rechazada" })) recargar(); }} style={btnSec(C.danger)}>El cliente la rechazó</button>
-            <button onClick={() => aprobar(o)} style={btnPrimario(true, C.green)}>✅ El cliente la aprobó</button>
+            <button onClick={() => aprobar(o)} disabled={!!aprobando} style={btnPrimario(!aprobando, C.green)}>{aprobando === o.id ? "Guardando..." : "✅ El cliente la aprobó"}</button>
           </div>}
         </div>
       ))}
@@ -481,20 +497,27 @@ function OrdenesCambio({ obra, d, recargar }) {
 function ActasCobro({ obra, d, cliente, recargar }) {
   const [edit, setEdit] = useState(null);
   const ej = ejecutadoPorItem(d.diarios);
+  const precio = preciosParaCobro(d.items, d.compras);
   const nueva = () => {
-    const cob = cobradoPorItem(d.actas);
+    const cob = cobradoPorItem(d.actas, null, true);  // incluye borradores para no proponer dos veces lo mismo
     setEdit({ obra_id: obra.id, numero: (d.actas.reduce((m, a) => Math.max(m, a.numero), 0) || 0) + 1, fecha: hoyCol(), periodo: "", notas: "", estado: "borrador",
       items: d.items.map((it) => ({ item_id: it.id, cantidad: Math.max(0, Math.round(((ej[it.id] || 0) - (cob[it.id] || 0)) * 100) / 100) })) });
   };
   const previas = (a) => d.actas.filter((x) => x.id !== a.id && x.numero < a.numero);
-  const calc = edit ? calcularActa(obra, d.items, edit.items, previas(edit)) : null;
+  const calc = edit ? calcularActa(obra, d.items, edit.items, previas(edit), d.compras) : null;
   const guardarActa = async () => {
-    const c = calcularActa(obra, d.items, edit.items, previas(edit));
+    const c = calcularActa(obra, d.items, edit.items, previas(edit), d.compras);
     const g = await guardar("oe_actas_cobro", { ...edit, items: edit.items.filter((x) => n(x.cantidad) > 0).map((x) => ({ item_id: x.item_id, cantidad: n(x.cantidad) })), base: c.base, total: c.total, amortizacion: c.amortizacion, retencion: c.retencion, neto: c.neto });
     if (g) { setEdit(null); recargar(); }
   };
-  const pdf = async (a) => { try { await descargarPDF(htmlActa(obra, cliente, d.items, a, previas(a)), `Acta ${a.numero} - ${obra.nombre}.pdf`.replace(/[\\/:*?"<>|]/g, "-")); } catch (e) { alert("No se pudo generar el PDF: " + e.message); } };
-  const cambiar = async (a, estado) => { if (await guardar("oe_actas_cobro", { id: a.id, estado, ...(estado === "pagada" ? { pagada_at: hoyCol() } : {}) })) recargar(); };
+  const pdf = async (a) => { try { await descargarPDF(htmlActa(obra, cliente, d.items, a, previas(a), d.compras), `Acta ${a.numero} - ${obra.nombre}.pdf`.replace(/[\\/:*?"<>|]/g, "-")); } catch (e) { alert("No se pudo generar el PDF: " + e.message); } };
+  // Al enviarla se recalcula con las actas anteriores ya enviadas (la amortización
+  // del anticipo pudo cambiar si había otras en borrador).
+  const cambiar = async (a, estado) => {
+    let extra = estado === "pagada" ? { pagada_at: hoyCol() } : {};
+    if (estado === "enviada") { const c = calcularActa(obra, d.items, a.items || [], previas(a), d.compras); extra = { base: c.base, total: c.total, amortizacion: c.amortizacion, retencion: c.retencion, neto: c.neto }; }
+    if (await guardar("oe_actas_cobro", { id: a.id, estado, ...extra })) recargar();
+  };
   const porId = Object.fromEntries(d.items.map((x) => [x.id, x]));
   return (
     <div>
@@ -540,7 +563,7 @@ function ActasCobro({ obra, d, cliente, recargar }) {
                       <td>{it.descripcion} <span style={{ color: C.muted }}>({it.unidad})</span></td>
                       <td style={{ textAlign: "center" }}>{it.cantidad}</td><td style={{ textAlign: "center" }}>{ej[x.item_id] || 0}</td><td style={{ textAlign: "center" }}>{antes}</td>
                       <td><input type="number" min="0" step="any" style={{ ...INP, padding: "3px 6px", width: 90, borderColor: pasa ? C.danger : C.border }} value={x.cantidad} onChange={(e) => setEdit((ed) => ({ ...ed, items: ed.items.map((y, j) => (j === i ? { ...y, cantidad: e.target.value } : y)) }))} />{pasa && <div style={{ color: C.danger, fontSize: 10.5 }}>más de lo ejecutado</div>}</td>
-                      <td style={{ textAlign: "right" }}>{$(n(x.cantidad) * n(it.precio_unitario))}</td>
+                      <td style={{ textAlign: "right" }}>{$(n(x.cantidad) * (precio[x.item_id] ?? n(it.precio_unitario)))}</td>
                     </tr>
                   );
                 })}
@@ -671,13 +694,32 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
   const [d, setD] = useState(null);
   const [cliente, setCliente] = useState(null);
   const [tab, setTab] = useState("resumen");
+  const [error, setError] = useState(null);
+  const [iniciando, setIniciando] = useState(false);
+  // Si algo no carga se muestra el error con "Reintentar": nunca listas vacías
+  // que parezcan "no hay datos" ni un "Cargando" infinito.
   const cargar = async () => {
-    const { supabase } = await import("../../supabase.js");
-    const [{ data: o }, datos, clientes] = await Promise.all([supabase.from("oe_obras").select("*").eq("id", obraId).single(), loadObraCompleta(obraId), loadClientes()]);
-    setObra(o); setD(Object.fromEntries(Object.entries(datos).map(([k, v]) => [k, v || []])));
-    setCliente((clientes || []).find((c) => c.id === o?.cliente_id) || null);
+    setError(null);
+    try {
+      const { supabase } = await import("../../supabase.js");
+      const [{ data: o, error: eo }, datos, clientes] = await Promise.all([supabase.from("oe_obras").select("*").eq("id", obraId).single(), loadObraCompleta(obraId), loadClientes()]);
+      if (eo || !o) { setError(eo?.message || "No se encontró la obra."); return; }
+      const fallaron = Object.entries(datos).filter(([, v]) => v == null).map(([k]) => k);
+      if (fallaron.length || !clientes) { setError(`No se pudo cargar: ${[...fallaron, ...(clientes ? [] : ["clientes"])].join(", ")}.`); return; }
+      setObra(o); setD(datos);
+      setCliente(clientes.find((c) => c.id === o.cliente_id) || null);
+    } catch (e) { setError(e.message || String(e)); }
   };
-  useEffect(() => { cargar(); }, [obraId]);
+  useEffect(() => { setObra(null); setD(null); cargar(); }, [obraId]);
+  if (error) return (
+    <div>
+      <button onClick={onVolver} style={{ ...BTN_SM, padding: "6px 12px", marginBottom: 12 }}>← Obras</button>
+      <div style={{ background: C.danger + "10", border: `1px solid ${C.danger}55`, borderRadius: 10, padding: "12px 14px", fontSize: 13 }}>
+        ⚠️ No se pudo cargar la obra. {error}
+        <div style={{ marginTop: 8 }}><button onClick={cargar} style={btnPrimario()}>Reintentar</button></div>
+      </div>
+    </div>
+  );
   if (!obra || !d) return <div style={{ color: C.muted }}>Cargando obra...</div>;
   const recargar = () => { cargar(); onCambio?.(); };
   const guardarYRecargar = (tabla, extra = {}) => async (f) => { const g = await guardar(tabla, { obra_id: obra.id, ...extra, ...f }); if (g) recargar(); return !!g; };
@@ -712,11 +754,11 @@ export function ObraDetalle({ obraId, usuario, usuarios, onVolver, onCambio }) {
       {obra.estado === "por_iniciar" && conOC && (
         <div style={{ background: C.blueMid + "10", border: `1px solid ${C.blueMid}44`, borderRadius: 10, padding: "10px 14px", marginBottom: 12, fontSize: 13, display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <span>Para arrancar: pon las fechas de cada actividad en <b>Presupuesto y cronograma</b>, registra el <b>anticipo</b> cuando llegue y al <b>personal con su ARL</b>.</span>
-          <button onClick={async () => { if (await guardar("oe_obras", { id: obra.id, estado: "en_ejecucion", fecha_inicio: obra.fecha_inicio || hoyCol() })) recargar(); }} style={btnPrimario(true, C.green)}>▶️ Iniciar obra</button>
+          <button disabled={iniciando} onClick={async () => { setIniciando(true); if (await guardar("oe_obras", { id: obra.id, estado: "en_ejecucion", fecha_inicio: obra.fecha_inicio || hoyCol() })) { await casaEnConstruccion(obra.id); recargar(); } setIniciando(false); }} style={btnPrimario(!iniciando, C.green)}>{iniciando ? "Iniciando..." : "▶️ Iniciar obra"}</button>
         </div>
       )}
       <SubTabs tabs={tabs} activo={tab} onChange={setTab} />
-      {tab === "resumen" && <Resumen obra={obra} d={d} cliente={cliente} usuarios={usuarios} onGuardarObra={async (e) => { const g = await guardar("oe_obras", e); if (g) recargar(); return !!g; }} />}
+      {tab === "resumen" && <Resumen obra={obra} d={d} cliente={cliente} usuarios={usuarios} onGuardarObra={async (e) => { const g = await guardar("oe_obras", e); if (g && g.estado === "en_ejecucion" && obra.estado !== "en_ejecucion") await casaEnConstruccion(obra.id); if (g) recargar(); return !!g; }} />}
       {tab === "compras" && <OrdenesCompra obra={obra} d={d} cliente={cliente} esDirectivo={esDirectivo} recargar={recargar} />}
       {tab === "cronograma" && <Cronograma obra={obra} d={d} recargar={recargar} />}
       {tab === "diario" && <Diario obra={obra} d={d} recargar={recargar} autorizado={aut} bloqueo={bloqueo} />}

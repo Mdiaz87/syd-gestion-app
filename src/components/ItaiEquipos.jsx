@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { C, INP, BTN_SM } from "../lib/constants.js";
 import { Card, SectionTitle } from "./ui.jsx";
-import { loadItai, guardarRegistroItai, borrarRegistroItai, guardarConfigItai, guardarEquipoItai } from "../lib/itaiApi.js";
+import { loadItai, guardarRegistroItai, actualizarRegistroItai, borrarRegistroItai, guardarConfigItai, guardarEquipoItai } from "../lib/itaiApi.js";
 import { MATERIALES, TIPOS_MANT, TIPOS_MANT_CARRO, TIPOS_EVID, num, calcHoras, gananciasEquipo, totalesPorSocio, arqueoCarro, periodoArqueo, alertasItai } from "../lib/itaiCalc.js";
 
 // ── ITAI EQUIPOS · Control de flota y maquinaria ─────────────────────────────
@@ -64,6 +64,7 @@ export function ItaiEquipos({ usuario, acceso }) {
   const [tab, setTab] = useState("Dashboard");
   const [fecha, setFecha] = useState(hoyCol());
   const [aviso, setAviso] = useState("");
+  const ocupado = useRef(false);
   const recargar = async () => { const d = await loadItai(); if (!d) setError(true); else { setData(d); setError(false); } };
   useEffect(() => { recargar(); }, []);
   const avisar = m => { setAviso(m); setTimeout(() => setAviso(""), 3500); };
@@ -78,22 +79,41 @@ export function ItaiEquipos({ usuario, acceso }) {
   const flota = [...volquetas, ...maquinas];
   const eqN = id => equipos.find(e => e.id === id)?.nombre || id || "—";
 
+  // Un solo guardado a la vez: un doble clic ya no crea el registro dos veces.
   const registrar = async (tipo, equipo_id, f, datos, costo = 0) => {
-    const r = await guardarRegistroItai({ tipo, equipo_id: equipo_id || null, fecha: f, costo: num(costo), datos, creado_nombre: usuario.nombre });
-    if (!r) { avisar("⚠️ No se pudo guardar. Revisa la conexión."); return false; }
-    setData(d => ({ ...d, registros: [...d.registros, r] }));
-    avisar("✅ Guardado");
-    return true;
+    if (ocupado.current) return false;
+    ocupado.current = true;
+    try {
+      const r = await guardarRegistroItai({ tipo, equipo_id: equipo_id || null, fecha: f, costo: num(costo), datos, creado_nombre: usuario.nombre });
+      if (!r) { avisar("⚠️ No se pudo guardar. Revisa la conexión."); return false; }
+      setData(d => ({ ...d, registros: [...d.registros, r] }));
+      avisar("✅ Guardado");
+      return true;
+    } finally { ocupado.current = false; }
+  };
+  // Marcar un mantenimiento programado o pendiente como ejecutado (con su costo real).
+  const marcarEjecutado = async m => {
+    if (ocupado.current) return;
+    const txt = window.prompt(`Costo real del mantenimiento (${m.datos?.tipo || ""}). Déjalo vacío si fue sin costo:`, num(m.costo) ? String(m.costo) : "");
+    if (txt === null) return;
+    const costo = num(String(txt).replace(/[$\s.]/g, "").replace(",", "."));
+    ocupado.current = true;
+    try {
+      const r = await actualizarRegistroItai(m.id, { fecha: hoyCol(), costo, datos: { ...m.datos, estado: "Ejecutado", programadoPara: m.fecha } });
+      if (!r) { avisar("⚠️ No se pudo actualizar (solo quien lo registró o Miguel pueden cambiarlo)."); return; }
+      setData(d => ({ ...d, registros: d.registros.map(x => x.id === r.id ? r : x) }));
+      avisar("✅ Mantenimiento marcado como ejecutado");
+    } finally { ocupado.current = false; }
   };
   const borrar = async r => {
     if (!window.confirm("¿Borrar este registro?")) return;
     if (await borrarRegistroItai(r.id)) setData(d => ({ ...d, registros: d.registros.filter(x => x.id !== r.id) }));
-    else avisar("⚠️ No se pudo borrar.");
+    else avisar("⚠️ No se pudo borrar (solo quien lo registró o Miguel pueden borrarlo).");
   };
 
   const tabs = ["Dashboard", "Viajes", "Maquinaria", "Combustible", "Mantenimiento", "Evidencias", "Ganancias", ...(admin && carros.length ? ["Plataforma"] : []), "Equipos"];
   const iconos = { Dashboard: "📊", Viajes: "🚛", Maquinaria: "⚙️", Combustible: "⛽", Mantenimiento: "🔧", Evidencias: "📝", Ganancias: "💰", Plataforma: "🚗", Equipos: "🗂️" };
-  const props = { equipos, flota, volquetas, maquinas, carros, sociedades, config, registros, fecha, eqN, registrar, borrar, admin, usuario, recargar, avisar, setData };
+  const props = { marcarEjecutado, equipos, flota, volquetas, maquinas, carros, sociedades, config, registros, fecha, eqN, registrar, borrar, admin, usuario, recargar, avisar, setData };
 
   return (
     <div>
@@ -302,7 +322,7 @@ function Combustible({ flota, registros, eqN, registrar, borrar }) {
   );
 }
 
-function Mantenimiento({ flota, registros, eqN, registrar, borrar }) {
+function Mantenimiento({ flota, registros, eqN, registrar, borrar, marcarEjecutado }) {
   const vacio = { equipo_id: "", fecha: hoyCol(), tipo: "", descripcion: "", proximaFecha: "", costo: "", estado: "Ejecutado" };
   const [f, setF] = useState(vacio);
   const [guardando, setGuardando] = useState(false);
@@ -341,7 +361,7 @@ function Mantenimiento({ flota, registros, eqN, registrar, borrar }) {
         const est = m.datos?.estado || "Ejecutado";
         const col = est === "Ejecutado" ? C.green : est === "Programado" ? C.warn : C.danger;
         return (
-          <Fila key={m.id} titulo={eqN(m.equipo_id)} quien={m.creado_nombre} onBorrar={() => borrar(m)} extra={<Tag color={col} text={est} />}>
+          <Fila key={m.id} titulo={eqN(m.equipo_id)} quien={m.creado_nombre} onBorrar={() => borrar(m)} extra={<>{est !== "Ejecutado" && <button onClick={() => marcarEjecutado(m)} style={{ ...BTN_SM, color: C.green }}>✓ Ejecutado</button>}<Tag color={col} text={est} /></>}>
             {m.datos?.tipo}{m.datos?.descripcion ? ` · ${m.datos.descripcion}` : ""}
             <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>📅 {m.fecha}{m.datos?.proximaFecha ? ` → Próximo: ${m.datos.proximaFecha}` : ""}{num(m.costo) ? ` · 💰 ${$(m.costo)}` : ""}</div>
           </Fila>
@@ -454,17 +474,18 @@ function Ganancias({ flota, sociedades, config, registros, admin, usuario, regis
   );
 }
 
-function Plataforma({ carros, registros, registrar, borrar }) {
+function Plataforma({ carros, registros, registrar, borrar, marcarEjecutado }) {
   const [carroId, setCarroId] = useState(carros[0]?.id);
   const [periodo, setPeriodo] = useState("mensual");
   const [mes, setMes] = useState(hoyCol().slice(0, 7));
+  const [mitad, setMitad] = useState(null);
   const carro = carros.find(c => c.id === carroId) || carros[0];
   const vDia = { fecha: hoyCol(), entregado: "si", montoPagado: "", kmInicio: "", kmFin: "", observacion: "" };
   const vMant = { fecha: hoyCol(), tipo: "", descripcion: "", costo: "", proximaFecha: "", estado: "Ejecutado" };
   const vImp = { fecha: hoyCol(), descripcion: "", costo: "" };
   const [fd, setFd] = useState(vDia), [fm, setFm] = useState(vMant), [fi, setFi] = useState(vImp);
   if (!carro) return <Vacio>No hay carros de plataforma.</Vacio>;
-  const a = arqueoCarro(carro, registros, periodoArqueo(periodo, mes, hoyCol()));
+  const a = arqueoCarro(carro, registros, periodoArqueo(periodo, mes, hoyCol(), mitad));
   const dias = registros.filter(r => r.tipo === "dia_carro" && r.equipo_id === carro.id).slice().reverse();
   const gastos = registros.filter(r => (r.tipo === "mantenimiento" || r.tipo === "imprevisto") && r.equipo_id === carro.id).slice().reverse();
   const km = (x) => num(x.kmFin) - num(x.kmInicio);
@@ -485,6 +506,7 @@ function Plataforma({ carros, registros, registrar, borrar }) {
       <div style={{ display: "flex", gap: 8, marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
         {["semanal", "quincenal", "mensual"].map(p => <button key={p} onClick={() => setPeriodo(p)} style={{ ...BTN_SM, textTransform: "capitalize", color: periodo === p ? NAR : C.muted, borderColor: periodo === p ? NAR : C.border, fontWeight: 700 }}>{p}</button>)}
         {periodo !== "semanal" && <input type="month" value={mes} onChange={e => setMes(e.target.value)} style={{ ...INP, width: 160, padding: "5px 8px" }} />}
+        {periodo === "quincenal" && (() => { const actual = periodoArqueo("quincenal", mes, hoyCol(), mitad).desde.endsWith("-01") ? 1 : 2; return [1, 2].map(n => <button key={n} onClick={() => setMitad(n)} style={{ ...BTN_SM, color: actual === n ? NAR : C.muted, borderColor: actual === n ? NAR : C.border, fontWeight: 700 }}>{n === 1 ? "1 al 15" : "16 al fin"}</button>); })()}
       </div>
       <Grid cols={3}>
         <Kpi label="Días trabajados" valor={a.dias} color={C.blueMid} />
@@ -538,7 +560,7 @@ function Plataforma({ carros, registros, registrar, borrar }) {
       })}
       {gastos.length > 0 && <>
         <SectionTitle>Gastos del carro</SectionTitle>
-        {gastos.map(g => <Fila key={g.id} titulo={`${g.fecha} · ${g.tipo === "mantenimiento" ? g.datos?.tipo : "Imprevisto"}`} onBorrar={() => borrar(g)} extra={g.tipo === "mantenimiento" ? <Tag color={C.muted} text={g.datos?.estado || "Ejecutado"} /> : null}>{g.datos?.descripcion} · <b>{$(g.costo)}</b>{g.datos?.proximaFecha ? ` · Próximo: ${g.datos.proximaFecha}` : ""}</Fila>)}
+        {gastos.map(g => <Fila key={g.id} titulo={`${g.fecha} · ${g.tipo === "mantenimiento" ? g.datos?.tipo : "Imprevisto"}`} onBorrar={() => borrar(g)} extra={g.tipo === "mantenimiento" ? <>{(g.datos?.estado || "Ejecutado") !== "Ejecutado" && <button onClick={() => marcarEjecutado(g)} style={{ ...BTN_SM, color: C.green }}>✓ Ejecutado</button>}<Tag color={C.muted} text={g.datos?.estado || "Ejecutado"} /></> : null}>{g.datos?.descripcion} · <b>{$(g.costo)}</b>{g.datos?.proximaFecha ? ` · Próximo: ${g.datos.proximaFecha}` : ""}</Fila>)}
       </>}
     </div>
   );

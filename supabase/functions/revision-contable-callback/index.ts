@@ -33,7 +33,7 @@ Deno.serve(async (req) => {
     const cuentaId = Number(referenciaExterna);
     const { data: cuenta, error } = await supabase
       .from("cuentas_cobro")
-      .select("historial")
+      .select("historial, estado")
       .eq("id", cuentaId)
       .single();
 
@@ -43,6 +43,12 @@ Deno.serve(async (req) => {
 
     const por = revisorNombre || "Contabilidad";
     const nuevoEstado = decision === "aprobado" ? "aprobado_contable" : "devuelto";
+    // Auditoría 17-dic: solo una cuenta pendiente de Contabilidad se puede
+    // aprobar o devolver. Un aviso repetido o tardío no la devuelve atrás.
+    if (cuenta.estado !== "pendiente_contable") {
+      if (cuenta.estado === nuevoEstado) return new Response(JSON.stringify({ ok: true, nota: "Ya estaba así." }), { status: 200 });
+      return new Response(JSON.stringify({ ok: false, error: `La cuenta ${cuentaId} ya está "${cuenta.estado}"; no se cambia.` }), { status: 409 });
+    }
     const accion = decision === "aprobado" ? "Aprobado por Contabilidad -- pendiente de firma de Gerencia en SYD Técnica" : "Devuelto por Contabilidad";
     const detalleHistorial = decision === "devuelto"
       ? motivo
@@ -63,7 +69,7 @@ Deno.serve(async (req) => {
     update.aprobacion_cxp_estado = null;
     update.aprobacion_cxp_error = null;
 
-    { const { error: eUpd } = await supabase.from("cuentas_cobro").update(update).eq("id", cuentaId); if (eUpd) throw new Error(`No se pudo guardar la cuenta ${cuentaId}: ${eUpd.message}`); }
+    { const { error: eUpd } = await supabase.from("cuentas_cobro").update(update).eq("id", cuentaId).eq("estado", "pendiente_contable"); if (eUpd) throw new Error(`No se pudo guardar la cuenta ${cuentaId}: ${eUpd.message}`); }
 
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   } catch (e) {

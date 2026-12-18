@@ -21,6 +21,7 @@ Deno.serve(async (req) => {
 
     const pin = genPin();
     const { error } = await db.auth.admin.updateUserById(destino.id, { password: await passwordV2(destino.legacy_id || destino.id, pin) });
+    if (!error) await db.rpc("borrar_password_legado", { p_user_id: destino.id }); // el PIN viejo deja de servir
     if (error) return json({ error: error.message }, 400);
     await db.from("login_intentos").delete().eq("profile_id", destino.id);
     return json({ pin });

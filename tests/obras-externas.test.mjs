@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, proponerDesdeTexto, programadoPct, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC, estadoCasa } from "../src/lib/obrasCalc.js";
+import { costoUnitario, precioVenta, totalesSobreBase, totalesCotizacion, itemsParaObra, valorContrato, avanceObra, calcularActa, finanzasObra, alertasObra, aNumero, parsePegado, cobradoPorItem, precioAprobadoPorItem, generarCuotas, addMeses, hoyCO, fechaCO, proponerDesdeTexto, programadoPct, autorizadoPorItem, tieneOC, pendientePorOC, totalesOC, estadoCasa } from "../src/lib/obrasCalc.js";
 
 // Costos y precio de venta
 const it = { costo_mo: 10000, costo_material: 5000, cantidad: 100, capitulo: "Pañetes", descripcion: "Pañete" };
@@ -134,4 +134,36 @@ assert.equal(ecAgo.fechaRitmo, "2027-09-15");
 assert.ok(ecAgo.alertas.some((a) => a.tipo === "inicio"));
 assert.ok(!estadoCasa(casaR14, pagosRitmo, "2027-08-10").alertas.some((a) => a.tipo === "inicio"));
 assert.ok(estadoCasa(casaR14, [{ fecha: "2026-12-01", valor: 182790000 }], "2026-12-04").alertas.some((a) => a.texto.startsWith("Ya pagó")));
+
+// Auditoría 17-dic (P1): miles con coma o punto, decimales y símbolo.
+for (const [txt, v] of [["1,250,000", 1250000], ["12,500", 12500], ["1.250.000", 1250000], ["1.250.000,50", 1250000.5], ["1,250,000.50", 1250000.5],
+  ["2,5", 2.5], ["2.5", 2.5], ["$ 1.250.000", 1250000], ["$ 1,250,000", 1250000], ["$12,500", 12500], ["0,500", 0.5], ["12500", 12500], ["abc", null]]) assert.equal(aNumero(txt), v, txt);
+const pe = parsePegado("General\tC1\tPintura\tm²\t12,500\t1,250,000");
+assert.equal(pe.filas[0].costo_mo, 12500); assert.equal(pe.filas[0].costo_material, 1250000);
+
+// P7: el acta cobra al precio aprobado en la OC, no al del presupuesto si se cambió después.
+const ocAprob = [{ estado: "aprobada", items: [{ item_id: "a", cantidad: 100, precio_unitario: 15000 }] }, { estado: "anulada", items: [{ item_id: "a", cantidad: 5, precio_unitario: 1 }] }];
+assert.deepEqual(precioAprobadoPorItem(ocAprob), { a: 15000 });
+const itemsCambiados = [{ ...oItems[0], precio_unitario: 30000 }, oItems[1]];
+assert.equal(calcularActa(obra, itemsCambiados, [{ item_id: "a", cantidad: 30 }], [], ocAprob).base, 450000);
+assert.equal(calcularActa(obra, itemsCambiados, [{ item_id: "b", cantidad: 1 }], [], ocAprob).base, 2000);  // sin OC: precio del presupuesto
+assert.equal(precioAprobadoPorItem([{ estado: "aprobada", items: [{ item_id: "a", cantidad: 10, precio_unitario: 100 }] }, { estado: "aprobada", items: [{ item_id: "a", cantidad: 30, precio_unitario: 200 }] }]).a, 175);
+
+// Actas en borrador no cuentan como cobradas ni como amortización anterior.
+const actasMix = [{ id: 1, estado: "enviada", amortizacion: 1000, items: [{ item_id: "a", cantidad: 10 }] }, { id: 2, estado: "borrador", amortizacion: 5000, items: [{ item_id: "a", cantidad: 7 }] }];
+assert.deepEqual(cobradoPorItem(actasMix), { a: 10 });
+assert.deepEqual(cobradoPorItem(actasMix, null, true), { a: 17 });
+const conBorrador = calcularActa(obra, oItems, [{ item_id: "a", cantidad: 70 }, { item_id: "b", cantidad: 10 }], [{ estado: "enviada", amortizacion: anticipo - 1000 }, { estado: "borrador", amortizacion: 999999 }]);
+assert.equal(conBorrador.amortizacion, 1000);
+
+// F3: cuotas que empiezan el 31 no se saltan febrero.
+assert.deepEqual(generarCuotas({ cantidad: 4, valor: 100, desde: "2027-01-31" }).map((c) => c.fecha), ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]);
+assert.deepEqual(generarCuotas({ cantidad: 3, valor: 100, desde: "2027-12-30" }).map((c) => c.fecha), ["2027-12-30", "2028-01-30", "2028-02-29"]);
+assert.equal(addMeses("2026-08-31", 6), "2027-02-28"); assert.equal(addMeses("2026-11-15", 3), "2027-02-15");
+
+// Fechas en hora de Colombia.
+assert.equal(hoyCO(Date.parse("2026-12-01T01:00:00Z")), "2026-11-30");
+assert.equal(hoyCO(Date.parse("2026-12-01T05:00:00Z")), "2026-12-01");
+assert.equal(fechaCO("2026-12-01T01:00:00+00:00"), "2026-11-30");
+assert.equal(fechaCO("2026-12-01"), "2026-12-01"); assert.equal(fechaCO(null), null);
 console.log("obras-externas: OK");

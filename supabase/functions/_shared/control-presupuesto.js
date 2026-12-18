@@ -10,7 +10,16 @@
 import { mismaActividad, normalizar } from "./plan-semanal.js";
 
 const num = (v) => (v === "" || v == null ? 0 : +v || 0);
-export const mesDe = (fecha) => String(fecha).slice(0, 7);
+// Mes "AAAA-MM" en hora de Colombia (UTC−5, sin horario de verano). Las fechas
+// sin hora ("2026-11-30", "2026-11") se toman tal cual; los timestamps (fecha
+// del pago, revisado_at, created_at) se pasan a Bogotá: un pago marcado el
+// 30-nov a las 8 p. m. (01:00 UTC del 1-dic) es de noviembre.
+export const mesDe = (fecha) => {
+  const s = String(fecha);
+  if (/^\d{4}-\d{2}(-\d{2})?$/.test(s)) return s.slice(0, 7);
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? new Date(t - 5 * 3600_000).toISOString().slice(0, 7) : s.slice(0, 7);
+};
 const aDia = (s) => new Date(`${s}T00:00:00Z`);
 
 export function mesesEntre(desde, hasta) {

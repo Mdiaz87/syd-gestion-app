@@ -1,5 +1,5 @@
 import { C } from "../lib/constants.js";
-import { fmt, semaforo, puedeGestionar } from "../lib/helpers.js";
+import { fmt, semaforo, puedeGestionar, fechaHoraCO } from "../lib/helpers.js";
 import { verImprimirInforme } from "../lib/pdf.js";
 import { Card, SectionTitle, Badge, Bar } from "./ui.jsx";
 import { GraficasFinanciero } from "./GraficasFinanciero.jsx";
@@ -222,7 +222,7 @@ export function ReportDetail({report,onBack,usuario,onEdit,onDelete}){
       {report.history&&report.history.length>0&&(()=>{
         const ediciones=(report.history||[]).filter(h=>h.accion==="Editado");
         const ultima=ediciones[ediciones.length-1];
-        const fmtFecha=f=>{try{return new Date(f).toLocaleString("es-CO",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});}catch{return f;}};
+        const fmtFecha=f=>fechaHoraCO(f,{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
         const accionIcon=a=>a==="Creado"?"🆕":a==="Enviado"?"✅":a==="Editado"?"✏️":"💾";
         const accionColor=a=>a==="Creado"?C.green:a==="Enviado"?C.blue:a==="Editado"?C.warn:C.muted;
         if(usuario?.rol==="Directivo"){

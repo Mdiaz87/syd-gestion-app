@@ -1,9 +1,6 @@
 import { supabase } from "../supabase.js";
 import { enviarAlertaPresupuesto, enviarNotificacionPago, subirSoporteCuentaCobro } from "./pdf.js";
-
-// Formato viejo de contraseña: solo para el login de respaldo (cuentas que aún
-// no han entrado con el login por servidor, o si este falla).
-const passwordFor = (key, pin) => `syd-${key}-${pin}`;
+import { hoyCO } from "./helpers.js";
 
 // ── INFORMES ──────────────────────────────────────────────────────────────────
 export async function loadReports(){
@@ -14,19 +11,32 @@ export async function loadReports(){
   if(error){ console.error('Error cargando informes:', error); return null; }
   return (data || []).map(row => row.data);
 }
+// Cuántas fotos trae el informe (solo viajan en el PDF/correo: la base no
+// las guarda).
+export const contarFotos = (report) =>
+  [...(report?.days||[]), ...(report?.frentes||[])].reduce((n,x)=>n+(x.photos||[]).length, 0);
+
 export async function saveReport(report, isEdit = false){
   const sinFotos = JSON.parse(JSON.stringify(report));
   if(sinFotos.days)    sinFotos.days    = sinFotos.days.map(d=>({...d,photos:[]}));
   if(sinFotos.frentes) sinFotos.frentes = sinFotos.frentes.map(f=>({...f,photos:[]}));
-  const { error } = isEdit
-    ? await supabase.from('reports').update({ data: sinFotos }).eq('id', report.id)
-    : await supabase.from('reports').insert({ id: report.id, data: sinFotos });
+  // Las fotos no se guardan en la base (sin bucket). En un borrador se deja
+  // constancia de cuántas se quitaron, para avisar al enviarlo si ya no están.
+  const fotos = contarFotos(report);
+  if(report.estado==="borrador" && fotos>0) sinFotos.fotosNoGuardadas = Math.max(fotos, +report.fotosNoGuardadas||0);
+  // .select('id'): si RLS bloquea la fila, Supabase no da error, solo afecta
+  // 0 filas — sin esto la app decía "guardado" sin haber guardado nada.
+  const { data, error } = isEdit
+    ? await supabase.from('reports').update({ data: sinFotos }).eq('id', report.id).select('id')
+    : await supabase.from('reports').insert({ id: report.id, data: sinFotos }).select('id');
   if(error){ console.error('Error guardando informe:', error); return false; }
+  if(!data?.length){ console.error('Guardado de informe bloqueado (0 filas afectadas) para', report.id); return false; }
   return true;
 }
 export async function deleteReport(id){
-  const { error } = await supabase.from('reports').delete().eq('id', id);
+  const { data, error } = await supabase.from('reports').delete().eq('id', id).select('id');
   if(error){ console.error('Error eliminando informe:', error); return false; }
+  if(!data?.length){ console.error('Borrado de informe bloqueado (0 filas afectadas) para', id); return false; }
   return true;
 }
 
@@ -49,6 +59,14 @@ export async function saveDestinatarios(project, emails){
 // pantalla de login no diga "no hay usuarios configurados" ante un simple
 // corte de red.
 export async function loadUsuarios(){
+  // Sin sesión (pantalla de login) solo se puede ver id, nombre, rol y activo
+  // (auditoría 17-dic: la lista completa ya no es pública).
+  const { data:{ session } } = await supabase.auth.getSession();
+  if(!session){
+    const { data, error } = await supabase.rpc('usuarios_login');
+    if(error){ console.error('Error cargando usuarios:', error); return null; }
+    return data || [];
+  }
   const { data, error } = await supabase.from('profiles').select('id,nombre,rol,activo,email,legacy_id,es_super_admin,proyecto_asignado,ingeniero_coordinador,proyectos_a_cargo').order('nombre');
   if(error){ console.error('Error cargando usuarios:', error); return null; }
   return data || [];
@@ -79,41 +97,21 @@ async function loginServidor(profile, pin){
   let r = await supabase.auth.verifyOtp({ token_hash: data.tokenHash, type: 'magiclink' });
   if(r.error) r = await supabase.auth.verifyOtp({ token_hash: data.tokenHash, type: 'email' });
   if(r.error){ console.error('Error canjeando la sesión:', r.error); return { error: true }; }
-  return { usuario: shapeUsuario(profile) };
+  // Con sesión ya se puede leer la fila completa (proyecto asignado, super
+  // admin, etc.); la lista del login solo trae id, nombre, rol y activo.
+  const { data: completo } = await supabase.from('profiles').select('id,nombre,rol,activo,es_super_admin,proyecto_asignado,ingeniero_coordinador,proyectos_a_cargo').eq('id', profile.id).maybeSingle();
+  return { usuario: shapeUsuario(completo || profile) };
 }
 
-// Login por servidor (bloqueo real de intentos y contraseña con secreto del
-// servidor; la primera vez pasa la contraseña vieja al formato nuevo). Si el
-// servidor falla (no por PIN incorrecto), se usa el login de siempre como
-// respaldo, para que nadie quede por fuera; sirve para quien aún no ha migrado.
+// Login solo por servidor (Edge Function iniciar-sesion): bloqueo real de
+// intentos y contraseña con secreto del servidor. El login viejo directo
+// contra Supabase Auth se quitó (auditoría 17-dic): permitía adivinar PINs.
 export async function login(profile, pin){
   const r = await loginServidor(profile, pin);
   if(r.usuario) return r.usuario;
   if(r.bloqueado) return r;
   if(r.fallo) return null;
-  // El servidor no respondió bien: se intenta el login viejo, pero sin contar
-  // el intento como fallido. Si tampoco entra, se avisa que es el servidor y no
-  // "PIN incorrecto" (antes una cuenta ya migrada veía "PIN incorrecto" y se le
-  // sumaban intentos -- auditoría 25-nov).
-  const anterior = await loginAnterior(profile, pin, { contarFallo: false });
-  return anterior || { errorServidor: true };
-}
-async function loginAnterior(profile, pin, { contarFallo = true } = {}){
-  const { data: chk } = await supabase.rpc('intentos_restantes', { p_profile_id: profile.id });
-  if(chk?.bloqueado){
-    return { bloqueado: true, segundosRestantes: chk.segundos_restantes };
-  }
-  const key = profile.legacy_id || profile.id;
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: profile.email,
-    password: passwordFor(key, pin),
-  });
-  if(error){
-    console.error('Error verificando código:', error);
-    if(contarFallo) await supabase.rpc('registrar_intento_fallido', { p_profile_id: profile.id });
-    return null;
-  }
-  return shapeUsuario(profile);
+  return { errorServidor: true };
 }
 // Solo puede usarla la cuenta marcada como es_super_admin en profiles —
 // corre en una Edge Function con la clave de servicio, nunca en el cliente.
@@ -137,13 +135,15 @@ export async function crearUsuario(nombre, rol){
   return { id: data.id, nombre: data.nombre, rol: data.rol, pin: data.pin };
 }
 export async function editarUsuario(id, nombre, rol, extra={}){
-  const { error } = await supabase.from('profiles').update({ nombre, rol, ...extra }).eq('id', id);
+  const { data, error } = await supabase.from('profiles').update({ nombre, rol, ...extra }).eq('id', id).select('id');
   if(error){ console.error('Error editando usuario:', error); return false; }
+  if(!data?.length){ console.error('Edición de usuario bloqueada (0 filas afectadas) para', id); return false; }
   return true;
 }
 export async function setUsuarioActivo(id, activo){
-  const { error } = await supabase.from('profiles').update({ activo }).eq('id', id);
+  const { data, error } = await supabase.from('profiles').update({ activo }).eq('id', id).select('id');
   if(error){ console.error('Error activando/desactivando usuario:', error); return false; }
+  if(!data?.length){ console.error('Cambio de estado de usuario bloqueado (0 filas afectadas) para', id); return false; }
   return true;
 }
 
@@ -191,12 +191,14 @@ export async function verificarAlertasPresupuesto(project, financiero, cumAnteri
     const ejecutado = acumuladoAnterior + ejecItem;
     const pct = ejecutado/cat.presupuesto*100;
 
+    // Solo se marca como alertada si el correo salió; si falla, se reintenta
+    // en el próximo informe.
     if(pct>=100 && !cat.alertado_100){
-      await enviarAlertaPresupuesto({project, categoria:cat.categoria, presupuesto:cat.presupuesto, ejecutado, pct, umbral:100, destinatarios});
-      await supabase.from('presupuesto_proyecto').update({alertado_100:true, alertado_90:true}).eq('id', cat.id);
+      const ok = await enviarAlertaPresupuesto({project, categoria:cat.categoria, presupuesto:cat.presupuesto, ejecutado, pct, umbral:100, destinatarios});
+      if(ok) await supabase.from('presupuesto_proyecto').update({alertado_100:true, alertado_90:true}).eq('id', cat.id);
     } else if(pct>=90 && !cat.alertado_90){
-      await enviarAlertaPresupuesto({project, categoria:cat.categoria, presupuesto:cat.presupuesto, ejecutado, pct, umbral:90, destinatarios});
-      await supabase.from('presupuesto_proyecto').update({alertado_90:true}).eq('id', cat.id);
+      const ok = await enviarAlertaPresupuesto({project, categoria:cat.categoria, presupuesto:cat.presupuesto, ejecutado, pct, umbral:90, destinatarios});
+      if(ok) await supabase.from('presupuesto_proyecto').update({alertado_90:true}).eq('id', cat.id);
     }
   }
 }
@@ -236,11 +238,12 @@ export async function actualizarEstadoCuentaCobro(id, estado, {condicion, motivo
   const accionLabel = estado==='aprobado_total' ? 'Aprobado' : estado==='devuelto' ? 'Devuelto' : 'Rechazado';
   const detalle = estado==='devuelto' ? condicion : estado==='rechazado' ? motivoRechazo : null;
   const historial = [...(actual?.historial||[]), {accion:accionLabel, detalle, por:revisadoPor, fecha:new Date().toISOString()}];
-  const { error } = await supabase.from('cuentas_cobro').update({
+  const { data, error } = await supabase.from('cuentas_cobro').update({
     estado, condicion: condicion||null, motivo_rechazo: motivoRechazo||null,
     revisado_por: revisadoPor, revisado_at: new Date().toISOString(), historial,
-  }).eq('id', id);
+  }).eq('id', id).select('id');
   if(error){ console.error('Error actualizando cuenta de cobro:', error); return false; }
+  if(!data?.length){ console.error('Actualización de cuenta bloqueada (0 filas afectadas) para', id); return false; }
   return true;
 }
 
@@ -275,7 +278,7 @@ export async function actualizarCuentaCobro(id, {project, empresa, centroCosto, 
   const { data: actual } = await supabase.from('cuentas_cobro').select('historial').eq('id', id).single();
   const accion = estabaDevuelto ? 'Corregido y reenviado' : 'Editado';
   const historial = [...(actual?.historial||[]), {accion, por:editor, fecha:new Date().toISOString()}];
-  const { error } = await supabase.from('cuentas_cobro').update({
+  const { data, error } = await supabase.from('cuentas_cobro').update({
     project, empresa: empresa||null, centro_costo: centroCosto||null, categoria: categoria||null, subcategoria: subcategoria||null, proveedor, concepto,
     cantidad: cantidad===""?null:+cantidad,
     unidad: unidad||null,
@@ -286,8 +289,9 @@ export async function actualizarCuentaCobro(id, {project, empresa, centroCosto, 
     partida_linaje: partidaLinaje||null,
     estado: estabaDevuelto ? 'pendiente_contable' : undefined,
     historial,
-  }).eq('id', id);
+  }).eq('id', id).select('id');
   if(error){ console.error('Error editando cuenta de cobro:', error); return false; }
+  if(!data?.length){ console.error('Edición de cuenta bloqueada (0 filas afectadas) para', id); return false; }
   return true;
 }
 
@@ -414,7 +418,7 @@ export async function guardarContactoNotificacion(profileId, email){
 
 // Plan semanal de los ingenieros (se coteja con los registros de coordinadores).
 export async function loadPlanesSemanales(){
-  const desde = new Date(Date.now()-120*86400000).toISOString().slice(0,10);
+  const desde = hoyCO(new Date(Date.now()-120*86400000));
   const { data, error } = await supabase.from('planes_semanales').select('*').gte('semana', desde).order('semana', {ascending:false});
   if(error){ console.error('Error cargando planes semanales:', error); return []; }
   return data || [];

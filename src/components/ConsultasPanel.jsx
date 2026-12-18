@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { BarChart, Bar as RcBar, XAxis, YAxis, Tooltip as RcTooltip, ResponsiveContainer } from "recharts";
 import { C, INP, BTN_SM, PROJECTS, ITEMS_PREOP, ITEMS_OP, TRAMITES } from "../lib/constants.js";
-import { fmt } from "../lib/helpers.js";
+import { fmt, hoyCO, periodoInforme, ejecutadoPorPeriodo, acumuladoProyecto, ultimoInformeIng } from "../lib/helpers.js";
 import { Card, SectionTitle, Bar } from "./ui.jsx";
 
 function ResultadoConsulta({resultado,onExportCSV,fmtMes}){
@@ -202,7 +202,7 @@ export function ConsultasPanel({reports,usuario,presupuestos}){
 
   const periodos=useMemo(()=>{
     if(!filtProj) return [];
-    return [...new Set(reports.filter(r=>r.project===filtProj&&r.date).map(r=>r.date.substring(0,7)))].sort().reverse();
+    return [...new Set(reports.filter(r=>r.project===filtProj).map(periodoInforme).filter(Boolean))].sort().reverse();
   },[reports,filtProj]);
 
   const categorias=useMemo(()=>{
@@ -230,12 +230,8 @@ export function ConsultasPanel({reports,usuario,presupuestos}){
 
     if(filtTipo==='Financiero'){
       const allCats=presupuestos.filter(p=>p.project===filtProj&&(!filtCat||p.categoria===filtCat));
-      const cumByMes={};
-      reports.filter(r=>r.role==='Ingeniero'&&r.project===filtProj&&r.date).forEach(r=>{
-        const m=r.date.substring(0,7);
-        if(!cumByMes[m]) cumByMes[m]={};
-        (r.financiero||[]).forEach(f=>{if(!cumByMes[m][f.item])cumByMes[m][f.item]=0;cumByMes[m][f.item]+=(+f.ejecutado||0);});
-      });
+      // Por periodo del informe (r.mes) y un informe por mes (ver helpers.js).
+      const cumByMes=ejecutadoPorPeriodo(reports,filtProj);
       const meses=Object.keys(cumByMes).sort();
       const rows=allCats.map(c=>{
         const totalAcum=meses.reduce((s,m)=>s+(cumByMes[m][c.categoria]||0),0);
@@ -247,22 +243,22 @@ export function ConsultasPanel({reports,usuario,presupuestos}){
     }
 
     if(filtTipo==='Avance de Obra'){
-      const reps=reports.filter(r=>r.project===filtProj&&(r.role==='Ingeniero'||r.role==='Coordinador')&&(!filtPeriodo||r.date?.startsWith(filtPeriodo)));
+      const reps=reports.filter(r=>r.project===filtProj&&(r.role==='Ingeniero'||r.role==='Coordinador')&&(!filtPeriodo||periodoInforme(r)===filtPeriodo));
       const byMes={};
-      reps.forEach(r=>{const m=r.date?.substring(0,7);if(m){if(!byMes[m])byMes[m]=[];byMes[m].push(+r.avanceObra||0);}});
+      reps.forEach(r=>{const m=periodoInforme(r);if(m){if(!byMes[m])byMes[m]=[];byMes[m].push(+r.avanceObra||0);}});
       const trend=Object.entries(byMes).map(([mes,vals])=>({mes,val:Math.max(...vals)})).sort((a,b)=>a.mes.localeCompare(b.mes));
       const last=reps.sort((a,b)=>(b.date||'').localeCompare(a.date||''))[0]||null;
       setResultado({tipo:'Avance de Obra',proj:filtProj,periodo:filtPeriodo,last,trend});
     }
 
     if(filtTipo==='Informes de Coordinador'){
-      const reps=reports.filter(r=>r.role==='Coordinador'&&r.project===filtProj&&(!filtPeriodo||r.date?.startsWith(filtPeriodo))).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+      const reps=reports.filter(r=>r.role==='Coordinador'&&r.project===filtProj&&(!filtPeriodo||periodoInforme(r)===filtPeriodo)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
       setResultado({tipo:'Informes de Coordinador',proj:filtProj,periodo:filtPeriodo,reps});
     }
 
     if(filtTipo==='Trámites Ambientales'){
       const byTramite={};
-      reports.filter(r=>r.role==='Ingeniero'&&r.project===filtProj&&(!filtPeriodo||r.date?.startsWith(filtPeriodo))).forEach(r=>{
+      reports.filter(r=>r.role==='Ingeniero'&&r.project===filtProj&&(!filtPeriodo||periodoInforme(r)===filtPeriodo)).forEach(r=>{
         (r.tramites||[]).filter(t=>!filtCat||t.tramite===filtCat).forEach(t=>{
           if(!byTramite[t.tramite]||r.date>byTramite[t.tramite].date) byTramite[t.tramite]={tramite:t.tramite,pct:+t.pct||0,date:r.date,author:r.author};
         });
@@ -276,7 +272,7 @@ export function ConsultasPanel({reports,usuario,presupuestos}){
     if(!filtCat) return;
     const rows=PROJECTS.map(proj=>{
       const pres=presupuestos.find(p=>p.project===proj&&p.categoria===filtCat);
-      const acum=reports.filter(r=>r.role==='Ingeniero'&&r.project===proj).reduce((s,r)=>s+(+((r.financiero||[]).find(f=>f.item===filtCat)?.ejecutado)||0),0);
+      const acum=acumuladoProyecto(reports,proj)[filtCat]||0;
       const presVal=pres?.presupuesto||0;
       return{proj,presupuesto:presVal,ejecutado:acum,pct:presVal>0?acum/presVal*100:0,sobrecosto:acum>presVal&&presVal>0};
     }).filter(r=>r.presupuesto>0||r.ejecutado>0);
@@ -304,18 +300,13 @@ export function ConsultasPanel({reports,usuario,presupuestos}){
     const blob=new Blob([`﻿${headers}\n${rows.join('\n')}`],{type:'text/csv;charset=utf-8;'});
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
-    a.href=url; a.download=`SYD_Consulta_${filtTipo}_${filtProj}_${new Date().toISOString().slice(0,10)}.csv`; a.click(); URL.revokeObjectURL(url);
+    a.href=url; a.download=`SYD_Consulta_${filtTipo}_${filtProj}_${hoyCO()}.csv`; a.click(); URL.revokeObjectURL(url);
   };
 
   const resumenGeneral=()=>{
     if(!filtProj) return;
     if(!misProyectos.includes(filtProj)) return;
-    const cumByMes={};
-    reports.filter(r=>r.role==='Ingeniero'&&r.project===filtProj&&r.date).forEach(r=>{
-      const m=r.date.substring(0,7);
-      if(!cumByMes[m]) cumByMes[m]={};
-      (r.financiero||[]).forEach(f=>{if(!cumByMes[m][f.item])cumByMes[m][f.item]=0;cumByMes[m][f.item]+=(+f.ejecutado||0);});
-    });
+    const cumByMes=ejecutadoPorPeriodo(reports,filtProj);
     const meses=Object.keys(cumByMes).sort();
     const allCats=presupuestos.filter(p=>p.project===filtProj);
     const rows=allCats.map(c=>{
@@ -325,9 +316,9 @@ export function ConsultasPanel({reports,usuario,presupuestos}){
     }).filter(r=>r.presupuesto>0||r.acumulado>0);
     const repsIng=reports.filter(r=>r.role==='Ingeniero'&&r.project===filtProj).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
     const byMes={};
-    repsIng.forEach(r=>{const m=r.date?.substring(0,7);if(m){if(!byMes[m])byMes[m]=[];byMes[m].push(+r.avanceObra||0);}});
+    repsIng.forEach(r=>{const m=periodoInforme(r);if(m){if(!byMes[m])byMes[m]=[];byMes[m].push(+r.avanceObra||0);}});
     const trend=Object.entries(byMes).map(([mes,vals])=>({mes,val:Math.max(...vals)})).sort((a,b)=>a.mes.localeCompare(b.mes));
-    const lastIng=repsIng[0]||null;
+    const lastIng=ultimoInformeIng(reports,filtProj);
     const byTramite={};
     repsIng.forEach(r=>{(r.tramites||[]).forEach(t=>{if(!byTramite[t.tramite]||r.date>byTramite[t.tramite].date)byTramite[t.tramite]={tramite:t.tramite,pct:+t.pct||0,date:r.date};});});
     setResultado({tipo:'Resumen General',proj:filtProj,rows,lastIng,trendObra:trend,tramites:Object.values(byTramite)});

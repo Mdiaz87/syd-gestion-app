@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { controlPresupuesto, hojas, codigos, mesesEntre, alertasPresupuesto, fisicoSugerido } from "../supabase/functions/_shared/control-presupuesto.js";
+import { controlPresupuesto, hojas, codigos, mesesEntre, alertasPresupuesto, fisicoSugerido, mesDe } from "../supabase/functions/_shared/control-presupuesto.js";
 assert.deepEqual(mesesEntre("2026-11-09","2027-02-01"),["2026-11","2026-12","2027-01","2027-02"]);
 const P=[{id:"a",linaje:"LA",fase:"operativa",padre_id:null,nombre:"Vías"},{id:"s1",linaje:"L1",fase:"operativa",padre_id:"a",cantidad:10,precio_unitario:100,fecha_inicio:"2026-11-01",fecha_fin:"2026-11-30"},
  {id:"s2",linaje:"L2",fase:"operativa",padre_id:"a",cantidad:1,precio_unitario:3000,fecha_inicio:"2026-12-01",fecha_fin:"2027-01-31"},{id:"b",linaje:"LB",fase:"pre_operativa",padre_id:null,cantidad:1,precio_unitario:500}];
@@ -22,4 +22,10 @@ const g1=c3.filas.find(f=>f.partida.id==="s1");
 assert.equal(g1.fisico,60); assert.equal(Math.round(g1.brecha),35); assert.equal(g1.alertaBrecha,true); assert.equal(g1.atraso,true);
 const al=alertasPresupuesto(c3); assert(al.some(a=>a.tipo==="brecha")); assert(al.some(a=>a.tipo==="atraso"));
 assert.equal(Math.round(c3.pctFisico*10)/10, Math.round(1000*60/4500*10)/10);
+// F2: un pago marcado el 30-nov a las 8 p. m. (01:00 UTC del 1-dic) es de noviembre.
+assert.equal(mesDe("2026-12-01T01:00:00Z"), "2026-11"); assert.equal(mesDe("2026-12-01T01:00:00.000+00:00"), "2026-11");
+assert.equal(mesDe("2026-12-01T05:00:00Z"), "2026-12"); assert.equal(mesDe("2026-12-01"), "2026-12"); assert.equal(mesDe("2026-11"), "2026-11");
+const pagoNoche={...pagada,historial:[{accion:"Marcado como pagado",fecha:"2026-12-01T01:00:00Z"}]};
+const cF2=controlPresupuesto({fecha_inicio:"2026-11-01",fecha_fin:"2027-01-31"},P,[pagoNoche],[],"2026-12-05");
+assert.equal(cF2.mensual.find(m=>m.mes==="2026-11").real,950); assert.equal(cF2.mensual.find(m=>m.mes==="2026-12").real,0);
 console.log("OK control presupuesto");

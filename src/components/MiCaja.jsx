@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { C, INP, BTN_SM } from "../lib/constants.js";
 import { Card, SectionTitle, CurrencyInput } from "./ui.jsx";
 import { imprimirLegalizacion } from "../lib/legalizacionCaja.js";
+import { fechaCO, hoyCO } from "../lib/helpers.js";
 import { cargarMiCaja, guardarGasto, enviarGasto, anularGasto, retirarGasto, confirmarRecibido, subirSoporteGasto } from "../lib/cajas.js";
 
 const pesos = (n) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(+n || 0);
 const fechaDia = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString("es-CO") : "—");
 // Fecha local (no UTC: en Colombia después de las 7 p.m. se correría un día).
-const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const hoy = () => hoyCO();
 
 const ESTADO = {
   borrador: { label: "Borrador", color: C.muted },
@@ -402,7 +403,7 @@ export function MiCaja() {
           <SectionTitle>Entregas de dinero</SectionTitle>
           {caja.movimientos.map((m) => (
             <div key={m.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, borderTop: `1px solid ${C.border}`, padding: "8px 0", fontSize: 13 }}>
-              <div>{TIPO_MOV[m.tipo] || m.tipo}{m.descripcion ? ` · ${m.descripcion}` : ""}<div style={{ fontSize: 11.5, color: C.muted }}>{m.estado === "recibido" ? `Recibido ${new Date(m.recibido_at).toLocaleDateString("es-CO")}` : "Sin confirmar"}</div></div>
+              <div>{TIPO_MOV[m.tipo] || m.tipo}{m.descripcion ? ` · ${m.descripcion}` : ""}<div style={{ fontSize: 11.5, color: C.muted }}>{m.estado === "recibido" ? `Recibido ${fechaCO(m.recibido_at)}` : "Sin confirmar"}</div></div>
               <b style={{ fontVariantNumeric: "tabular-nums" }}>{pesos(m.valor)}</b>
             </div>
           ))}

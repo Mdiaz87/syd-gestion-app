@@ -4,7 +4,8 @@
 // Mismo mecanismo que los desprendibles de nómina: se abre una ventana con la
 // hoja y el diálogo de imprimir, donde se escoge "Guardar como PDF".
 
-const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+import { esc, fechaCO } from './helpers.js';
+
 const pesos = (n) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(+n || 0);
 const fecha = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('es-CO') : '');
 const ESTADO = { enviado: 'En revisión', aprobado: 'Aprobado', devuelto: 'Devuelto', borrador: 'Borrador', rechazado: 'En aclaración' };
@@ -38,7 +39,7 @@ export function legalizacionHtml({ caja, gastos, desde, hasta }) {
   <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #0f2d61;padding-bottom:8px;margin-bottom:12px">
     <div><div style="font-size:18px;font-weight:700;color:#0f2d61">Legalización de caja menor</div>
     <div style="font-size:12px;margin-top:2px">${esc(caja.nombre)} · ${esc(caja.proyecto)}</div></div>
-    <div style="font-size:11px;text-align:right;color:#5b6b85">Periodo: ${esc(periodo)}<br>Generado: ${new Date().toLocaleDateString('es-CO')}</div>
+    <div style="font-size:11px;text-align:right;color:#5b6b85">Periodo: ${esc(periodo)}<br>Generado: ${fechaCO(new Date())}</div>
   </div>
   <table style="width:100%;font-size:11.5px;margin-bottom:12px;border-collapse:collapse"><tr>
     <td>Fondo de la caja<br><b>${pesos(r.fondo_autorizado)}</b></td>

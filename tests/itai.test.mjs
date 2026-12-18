@@ -29,9 +29,15 @@ const soc = totalesPorSocio([g], [{ equipo_id: "uaa919", socio_nombre: "Miguel",
 assert.equal(soc.Miguel, 190000 * 0.4);
 assert.equal(soc["Iván"], 190000 * 0.2);
 const carro = { id: "c", tarifa_diaria: 100000 };
-const a = arqueoCarro(carro, [R("dia_carro", "c", "2026-12-01", { montoPagado: 100000 }), R("dia_carro", "c", "2026-12-20", { montoPagado: 50000 }), R("imprevisto", "c", "2026-12-05", {}, 30000)], periodoArqueo("quincenal", "2026-12", "2026-12-17"));
+const a = arqueoCarro(carro, [R("dia_carro", "c", "2026-12-01", { montoPagado: 100000 }), R("dia_carro", "c", "2026-12-20", { montoPagado: 50000 }), R("imprevisto", "c", "2026-12-05", {}, 30000)], periodoArqueo("quincenal", "2026-12", "2026-12-17", 1));
 assert.deepEqual([a.dias, a.cobrado, a.esperado, a.gastos, a.utilidad], [1, 100000, 100000, 30000, 70000]);
 const al = alertasItai([{ id: "x", nombre: "HTJ", soat_vence: "2026-12-10", tecno_vence: "2027-01-05" }], [], "2026-12-17");
 assert.equal(al.length, 2);
 assert.equal(al[0].nivel, "alta");
+// Auditoría 17-dic: turno de noche y segunda quincena.
+assert.equal(calcHoras("18:00", "02:00"), 8);
+assert.deepEqual(periodoArqueo("quincenal", "2026-12", "2026-12-17"), { desde: "2026-12-16", hasta: "2026-12-31" });
+assert.deepEqual(periodoArqueo("quincenal", "2027-02", "2026-12-17", 2), { desde: "2027-02-16", hasta: "2027-02-28" });
+const a2 = arqueoCarro(carro, [R("dia_carro", "c", "2026-12-20", { montoPagado: 50000 })], periodoArqueo("quincenal", "2026-12", "2026-12-17"));
+assert.equal(a2.dias, 1);
 console.log("itai ok");

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { C, INP, BTN_SM } from "../../lib/constants.js";
-import { loadCasas, loadClientes, guardar, borrar } from "../../lib/obrasApi.js";
-import { estadoCasa, planConEstado, generarCuotas } from "../../lib/obrasCalc.js";
+import { loadCasas, loadClientes, guardar, borrar, obraDeCasa } from "../../lib/obrasApi.js";
+import { estadoCasa, planConEstado, generarCuotas, fechaCO } from "../../lib/obrasCalc.js";
 import { Registros, Pill, Kpi, Alertas, Modal, Campo, $, pct, hoyCol, n, btnPrimario, btnSec } from "./comunes.jsx";
 
 // ── MI CASA CON SYD ───────────────────────────────────────────────────────────
@@ -20,7 +20,9 @@ export const ESTADOS_CASA = {
   desistida: { label: "Desistida", color: C.muted },
 };
 const COLOR_CUOTA = { pagada: C.green, parcial: C.warn, vencida: C.danger, pendiente: C.muted };
-const fechaLarga = (iso) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" }) : "—";
+const fechaLarga = (iso) => iso ? new Date(`${fechaCO(iso)}T12:00:00Z`).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—";
+// Valores que mueven el % pagado que ve el Directivo al aprobar el inicio: solo los cambia un Directivo.
+const SOLO_DIRECTIVO = ["valor_lote", "lote_pagado", "valor_casa", "valor_casa_actualizado", "umbral_pct"];
 
 const CAMPOS_CASA = [
   { k: "proyecto", label: "Proyecto", req: true, placeholder: "Vivante Parque Residencial" },
@@ -135,13 +137,27 @@ export function CasaDetalle({ casa, pagos, cliente, clientes, usuario, onVolver,
     if (motivo === null) return;
     if (await upd({ estado: "aprobada", inicio_aprobado_nota: motivo || null })) await anotar(`Inicio de la construcción aprobado con ${pct(ec.pctPagado)} pagado${motivo ? `. ${motivo}` : ""}`);
   };
+  // La casa queda "Inicio aprobado" con su obra enlazada; pasa a "En construcción"
+  // cuando la obra arranca (con la OC aprobada). Si ya hay una obra de esta casa
+  // (un intento anterior que no alcanzó a enlazarse), se reutiliza en vez de duplicarla.
+  const [creando, setCreando] = useState(false);
   const crearObra = async () => {
-    const obra = await guardar("oe_obras", {
-      cliente_id: casa.cliente_id, nombre: `Mi Casa con SYD · ${casa.lote} · ${casa.proyecto}`, direccion: `${casa.lote}, ${casa.proyecto}`, estado: "por_iniciar",
-      responsable_id: usuario.id, responsable_nombre: usuario.nombre, forma_precio: "final",
-      notas: `Casa ${casa.tipologia || ""} financiada por SYD. Contrato ${$(ec.totalContrato)} (casa ${$(ec.valorCasa)}). Plazo ${casa.plazo_meses} meses. La orden de compra se registra con el otrosí firmado como soporte.`,
-    });
-    if (obra && await upd({ obra_id: obra.id, estado: "construccion" })) { await anotar("Se creó la obra en Obras externas"); onIrObra(obra.id); }
+    if (creando) return;
+    setCreando(true);
+    try {
+      const nombre = `Mi Casa con SYD · ${casa.lote} · ${casa.proyecto}`;
+      let obra = await obraDeCasa(casa, nombre);
+      if (obra === undefined) return;
+      if (!obra) obra = await guardar("oe_obras", {
+        cliente_id: casa.cliente_id, nombre, direccion: `${casa.lote}, ${casa.proyecto}`, estado: "por_iniciar",
+        responsable_id: usuario.id, responsable_nombre: usuario.nombre, forma_precio: "final",
+        notas: `Casa ${casa.tipologia || ""} financiada por SYD. Contrato ${$(ec.totalContrato)} (casa ${$(ec.valorCasa)}). Plazo ${casa.plazo_meses} meses. La orden de compra se registra con el otrosí firmado como soporte.`,
+      });
+      if (!obra) return;
+      if (!(await upd({ obra_id: obra.id }))) { alert("La obra quedó creada, pero no se pudo enlazar con la casa. Vuelve a darle \"Crear la obra\": no se duplica."); return; }
+      await anotar("Se creó la obra en Obras externas (pasa a construcción cuando la obra inicie con la OC aprobada)");
+      onIrObra(obra.id);
+    } finally { setCreando(false); }
   };
 
   return (
@@ -155,7 +171,7 @@ export function CasaDetalle({ casa, pagos, cliente, clientes, usuario, onVolver,
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <button style={btnSec()} onClick={() => setModal({ t: "datos", fila: { ...casa } })}>✏️ Datos del contrato</button>
           {esDirectivo && ["recaudo", "lista"].includes(casa.estado) && <button style={btnPrimario(ec.faltaUmbral <= 0, C.green)} disabled={ec.faltaUmbral > 0} title={ec.faltaUmbral > 0 ? `Le falta ${$(ec.faltaUmbral)} para el ${ec.umbral}%` : ""} onClick={aprobar}>✅ Aprobar inicio de la construcción</button>}
-          {casa.estado === "aprobada" && !casa.obra_id && <button style={btnPrimario(true, C.green)} onClick={() => { if (confirm("Se crea la obra en Obras externas para llevar el presupuesto, la orden de compra, el diario y los gastos. ¿Seguir?")) crearObra(); }}>🏗️ Crear la obra</button>}
+          {casa.estado === "aprobada" && !casa.obra_id && <button style={btnPrimario(!creando, C.green)} disabled={creando} onClick={() => { if (confirm("Se crea la obra en Obras externas para llevar el presupuesto, la orden de compra, el diario y los gastos. La casa pasa a construcción cuando la obra inicie. ¿Seguir?")) crearObra(); }}>{creando ? "Creando..." : "🏗️ Crear la obra"}</button>}
           {casa.obra_id && <button style={btnPrimario(true, C.green)} onClick={() => onIrObra(casa.obra_id)}>Ver la obra →</button>}
           {esDirectivo && casa.estado === "construccion" && <button style={btnSec(C.green)} onClick={async () => { if (confirm("¿Marcar la casa como entregada?") && await upd({ estado: "entregada" })) anotar("Casa entregada"); }}>Entregada</button>}
           {esDirectivo && ["recaudo", "lista"].includes(casa.estado) && <button style={btnSec(C.muted)} onClick={async () => { const m = prompt("¿Por qué desiste el cliente?"); if (m && await upd({ estado: "desistida" })) anotar(`Desistió: ${m}`); }}>Desistió</button>}
@@ -174,7 +190,7 @@ export function CasaDetalle({ casa, pagos, cliente, clientes, usuario, onVolver,
       <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
         <div style={{ color: C.blue, fontWeight: 800, marginBottom: 6 }}>Alertas</div>
         <Alertas alertas={ec.alertas} vacio="Al día" />
-        {casa.inicio_aprobado_at && <div style={{ fontSize: 12.5, color: C.green, marginTop: 6 }}>✅ Inicio aprobado por {casa.inicio_aprobado_por_nombre} el {fechaLarga(casa.inicio_aprobado_at.slice(0, 10))}{casa.inicio_aprobado_nota ? ` — ${casa.inicio_aprobado_nota}` : ""}</div>}
+        {casa.inicio_aprobado_at && <div style={{ fontSize: 12.5, color: C.green, marginTop: 6 }}>✅ Inicio aprobado por {casa.inicio_aprobado_por_nombre} el {fechaLarga(casa.inicio_aprobado_at)}{casa.inicio_aprobado_nota ? ` — ${casa.inicio_aprobado_nota}` : ""}</div>}
       </div>
 
       <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 14, padding: 14, marginBottom: 14 }}>
@@ -244,15 +260,17 @@ export function CasaDetalle({ casa, pagos, cliente, clientes, usuario, onVolver,
       )}
       {modal?.t === "datos" && (
         <Modal titulo="Datos del contrato" onClose={() => setModal(null)}>
-          {!esDirectivo && <div style={{ color: C.warn, fontSize: 12, marginBottom: 8 }}>Los valores del contrato y el % de inicio solo los cambia un Directivo.</div>}
+          {!esDirectivo && <div style={{ color: C.warn, fontSize: 12, marginBottom: 8 }}>🔒 Los valores del contrato, lo pagado del lote y el % de inicio solo los cambia un Directivo.</div>}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
             <Campo c={{ label: "Cliente", tipo: "select", opciones: clientes.map((c) => [c.id, c.nombre]) }} valor={modal.fila.cliente_id} onChange={(v) => setModal((m) => ({ ...m, fila: { ...m.fila, cliente_id: v || null } }))} />
-            {CAMPOS_CASA.map((c) => <Campo key={c.k} c={c} valor={modal.fila[c.k]} onChange={(v) => setModal((m) => ({ ...m, fila: { ...m.fila, [c.k]: v } }))} />)}
+            {CAMPOS_CASA.map((c) => !esDirectivo && SOLO_DIRECTIVO.includes(c.k)
+              ? <div key={c.k}><div style={{ color: C.muted, fontSize: 11.5, marginBottom: 3 }}>{c.label} 🔒</div><div style={{ fontSize: 13, padding: "8px 0" }}>{c.tipo === "money" ? $(modal.fila[c.k]) : (modal.fila[c.k] ?? "—")}</div></div>
+              : <Campo key={c.k} c={c} valor={modal.fila[c.k]} onChange={(v) => setModal((m) => ({ ...m, fila: { ...m.fila, [c.k]: v } }))} />)}
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
             <button style={btnPrimario()} onClick={async () => {
-              const f = {}; CAMPOS_CASA.forEach((c) => { let v = modal.fila[c.k]; if (v === "") v = null; if (v != null && ["money", "number"].includes(c.tipo)) v = +v; f[c.k] = v; });
-              ["valor_lote", "lote_pagado", "valor_casa"].forEach((k) => { f[k] = f[k] ?? 0; });
+              const f = {}; CAMPOS_CASA.forEach((c) => { if (!esDirectivo && SOLO_DIRECTIVO.includes(c.k)) return; let v = modal.fila[c.k]; if (v === "") v = null; if (v != null && ["money", "number"].includes(c.tipo)) v = +v; f[c.k] = v; });
+              ["valor_lote", "lote_pagado", "valor_casa"].forEach((k) => { if (k in f) f[k] = f[k] ?? 0; });
               if (await upd({ ...f, cliente_id: modal.fila.cliente_id || null })) setModal(null);
             }}>Guardar</button>
           </div>

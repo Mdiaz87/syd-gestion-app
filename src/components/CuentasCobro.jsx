@@ -1,8 +1,8 @@
 import { useState, useMemo, useEffect } from "react";
 import { C, INP, BTN_SM, PROJECTS, ACTIVIDADES_CATALOGO, UNIDADES, EMPRESAS, EMPRESAS_CENTROS_COSTO } from "../lib/constants.js";
-import { fmt } from "../lib/helpers.js";
+import { fmt, fechaCO } from "../lib/helpers.js";
 import { crearCuentaCobro, actualizarCuentaCobro, subirSoporteCuentaCobro, marcarPagoRealizado, agregarComprobantesPago, legalizarPago, aprobarCuentaPorPagar, enviarFacturaLegalizacion, enviarRevisionContable, enviarAGerencia, firmarGerencia, loadAprobadoresGerencia, loadProveedores, loadAlertasLegalizacion, loadPartidasVigentes } from "../lib/api.js";
-import { Card, SectionTitle, CurrencyInput } from "./ui.jsx";
+import { Card, SectionTitle, CurrencyInput, NumeroInput } from "./ui.jsx";
 
 const TAMANO_MAXIMO_SOPORTE = 15 * 1024 * 1024; // 15MB
 
@@ -31,6 +31,8 @@ function ComprobantePagoModal({ cuenta, usuario, marcar, onClose, onListo }) {
   const [error, setError] = useState(null);
   const guardar = async (sinComprobante = false) => {
     if (!sinComprobante && !archivos.length) { setError("Adjunta el comprobante (PDF o foto)."); return; }
+    const pesado = sinComprobante ? null : archivos.find(f => f.size > TAMANO_MAXIMO_SOPORTE);
+    if (pesado) { setError(`⚠️ "${pesado.name}" pesa más de 15MB. Comprímelo antes de subirlo.`); return; }
     setEnviando(true); setError(null);
     const subidos = [];
     for (const f of sinComprobante ? [] : archivos) {
@@ -76,7 +78,8 @@ const facturasLegalizacionDe = (cuenta) =>
 const fechaPagoDe = (cuenta) =>
   [...(cuenta.historial || [])].reverse().find(h => h.accion === "Marcado como pagado")?.fecha || null;
 
-const fechaCorta = (iso) => iso ? new Date(iso).toLocaleDateString("es-CO") : "—";
+// Timestamps (created_at, aprobado_at, historial) en hora de Colombia.
+const fechaCorta = (iso) => iso ? fechaCO(iso) : "—";
 // fecha_limite es tipo date ("2026-10-20"): sin hora, new Date() la toma en UTC
 // y en Colombia se mostraría un día antes.
 const fechaDia = (d) => d ? new Date(`${d}T00:00:00`).toLocaleDateString("es-CO") : "—";
@@ -134,10 +137,15 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
   const [partidaLinaje, setPartidaLinaje] = useState(editando?.partida_linaje || "");
   const [opcionesPartida, setOpcionesPartida] = useState([]);
   const [errorPartidas, setErrorPartidas] = useState(false);
+  // Mientras carga el presupuesto del proyecto no se puede enviar (antes se
+  // podía mandar con las actividades del proyecto anterior).
+  const [cargandoPartidas, setCargandoPartidas] = useState(true);
   useEffect(() => {
     let vivo = true;
+    setCargandoPartidas(true); setOpcionesPartida([]);
     loadPartidasVigentes(project).then(ops => {
       if (!vivo) return;
+      setCargandoPartidas(false);
       setErrorPartidas(ops === null);
       const lista = ops || [];
       setOpcionesPartida(lista); setPartidaLinaje(l => lista.some(o => o.linaje === l) ? l : "");
@@ -229,6 +237,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
     if (!conceptoFinal) { setError("⚠️ Escribe el concepto/actividad."); return; }
     if (!valor || +valor <= 0) { setError("⚠️ Ingresa un valor a pagar mayor a cero."); return; }
     if (!tipoSoporte) { setError("⚠️ Escoge qué tipo de soporte estás subiendo."); return; }
+    if (cargandoPartidas) { setError("⏳ Espera a que cargue el presupuesto del proyecto y vuelve a intentar."); return; }
     if (errorPartidas) { setError("⚠️ No se pudo cargar el presupuesto del proyecto. Revisa tu conexión y vuelve a intentar antes de enviar."); return; }
     if (opcionesPartida.length && !partidaLinaje) { setError("⚠️ Escoge la actividad del presupuesto a la que se carga esta cuenta."); return; }
 
@@ -300,7 +309,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
         <div>
           <label style={{ color: C.muted, fontSize: 12 }}>Proyecto</label>
-          <select style={INP} value={project} onChange={e => setProject(e.target.value)}>
+          <select style={INP} value={project} onChange={e => { setProject(e.target.value); setPartidaLinaje(""); }}>
             {proyectosDisponibles.map(p => <option key={p}>{p}</option>)}
           </select>
         </div>
@@ -321,7 +330,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
               <optgroup key={pr} label={pr}>{opcionesPartida.filter(o => o.presupuesto === pr).map(o => <option key={o.linaje} value={o.linaje}>{o.label}</option>)}</optgroup>
             ))}
           </select>
-        ) : <div style={{ color: C.muted, fontSize: 12, padding: "6px 0" }}>{project} todavía no tiene presupuesto aprobado: la cuenta queda sin actividad.</div>}
+        ) : <div style={{ color: C.muted, fontSize: 12, padding: "6px 0" }}>{cargandoPartidas ? "Cargando el presupuesto del proyecto…" : `${project} todavía no tiene presupuesto aprobado: la cuenta queda sin actividad.`}</div>}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
         <div>
@@ -370,7 +379,7 @@ function CuentaForm({ usuario, editando, onGuardada, onCancelarEdicion, bloquead
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
           <div>
             <label style={{ color: C.muted, fontSize: 12 }}>Cantidad</label>
-            <input type="number" style={INP} value={cantidad} onChange={e => setCantidad(e.target.value)} />
+            <NumeroInput style={INP} value={cantidad} onChange={setCantidad} />
           </div>
           <div>
             <label style={{ color: C.muted, fontSize: 12 }}>Unidad</label>
@@ -646,7 +655,7 @@ function FirmaGerenciaModal({ cuenta, cadena, onClose, onResuelto }) {
               {cuenta.historial.map((h, i) => (
                 <div key={i} style={{ fontSize: 12, color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
                   <span><b>{h.accion}</b>{h.detalle ? `: ${h.detalle}` : ""} — {h.por}</span>
-                  <span style={{ color: C.muted, whiteSpace: "nowrap" }}>{new Date(h.fecha).toLocaleDateString("es-CO")}</span>
+                  <span style={{ color: C.muted, whiteSpace: "nowrap" }}>{fechaCorta(h.fecha)}</span>
                 </div>
               ))}
             </div>

@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { C, INP, BTN_SM, PROJECTS, FRENTES_MASTER, FRENTES_POR_PROYECTO, ITEMS_PREOP, ITEMS_OP, ESTADO_OPTS, MESES, CENTROS_COSTO } from "../lib/constants.js";
-import { fmt, emptyFrente, emptyGasto, emptyFinanciero, emptyTramite, proyectosDeInformes } from "../lib/helpers.js";
+import { fmt, emptyFrente, emptyGasto, emptyFinanciero, emptyTramite, proyectosDeInformes, hoyCO, acumuladoAnterior, esUltimoPeriodo } from "../lib/helpers.js";
 import { loadPresupuestoProyecto, savePresupuestoProyecto, verificarAlertasPresupuesto } from "../lib/api.js";
 import { Card, SectionTitle, PhotoUpload, CurrencyInput, Bar } from "./ui.jsx";
 import { GraficasFinanciero } from "./GraficasFinanciero.jsx";
@@ -14,7 +14,12 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
   const proyectosDisponibles = initial?.project && !proyectosDeInformes(usuario).includes(initial.project)
     ? [initial.project, ...proyectosDeInformes(usuario)] : proyectosDeInformes(usuario);
   const [project,setProject]=useState(initial?.project||proyectosDisponibles[0]);
-  const author = initial?.author || usuario.nombre;
+  // Último informe guardado desde este formulario: un segundo guardado lo
+  // actualiza (mismo id) en vez de crear otro.
+  const [guardado,setGuardado]=useState(null);
+  const enviandoRef=useRef(false);
+  const previo = guardado && (!initial || initial.id===guardado.id) ? guardado : initial;
+  const author = previo?.author || usuario.nombre;
   const [type,setType]=useState(initial?.type||"mensual");
   const now=new Date();
   const parsedMes=(()=>{
@@ -38,17 +43,11 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
   const [sending,setSending]=useState(false);
   const [sent,setSent]=useState(false);
 
-  // Acumulado histórico de todos los informes anteriores del mismo proyecto (excluye el actual)
-  const cumAnterior=useMemo(()=>{
-    const acc={};
-    (reports||[]).filter(r=>r.role==="Ingeniero"&&r.project===project&&r.id!==(initial?.id)).forEach(r=>{
-      (r.financiero||[]).forEach(f=>{
-        if(!acc[f.item]) acc[f.item]=0;
-        acc[f.item]+=(+f.ejecutado||0);
-      });
-    });
-    return acc;
-  },[reports,project,initial?.id]);
+  // Acumulado de los periodos ANTERIORES al de este informe, mismo proyecto,
+  // un informe por mes (ver acumuladoAnterior en helpers.js).
+  const cumAnterior=useMemo(()=>
+    acumuladoAnterior(reports, {id:previo?.id, project, mes, type})
+  ,[reports,project,previo?.id,mes,type]);
 
   // Cargar categorías del proyecto desde Supabase al montar (solo informes nuevos)
   useEffect(()=>{
@@ -92,34 +91,46 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
   const estColor={Aprobado:C.green,Pendiente:C.warn,Rechazado:C.danger};
 
   const doSubmit=async()=>{
+    if(enviandoRef.current) return; // doble clic
     const tieneContenido=frentes.some(f=>f.descripcion?.trim())||financiero.some(f=>+f.presupuesto>0||+f.ejecutado>0);
     if(!tieneContenido){
       alert("⚠️ Agrega al menos una descripción en un frente de trabajo o datos financieros antes de enviar el informe.");
       return;
     }
+    enviandoRef.current=true;
     setSending(true);
     const now=new Date().toISOString();
     const baseReport={
-      id: initial?.id || Date.now(),
-      type,role:"Ingeniero",project,author,mes,avanceObra:+avObra,avanceRecursos:+avRec,
+      id: previo?.id || Date.now(),
+      type,role:"Ingeniero",project,author,
+      autorId:previo ? (previo.autorId||null) : usuario.id,
+      mes,avanceObra:+avObra,avanceRecursos:+avRec,
       avancePlaneado:avPlan===""?null:+avPlan,
-      date:new Date().toISOString().slice(0,10),frentes,financiero,tramites,resumen,totalGastos,
+      // Fecha de creación (hora Colombia); al editar se conserva la original.
+      date:previo?.date||hoyCO(),frentes,financiero,tramites,resumen,totalGastos,
       activities:frentes.map(f=>f.nombre).join(", "),
       novelties:frentes.map(f=>f.descripcion).filter(Boolean).slice(0,1).join(" ")||"Sin novedades",
     };
-    let history = initial?.history || [{accion:"Creado",por:author,uid:usuario.id,fecha:initial?.createdAt||now}];
-    if(editingReport){
+    let history = previo?.history || [{accion:"Creado",por:author,uid:usuario.id,fecha:previo?.createdAt||now}];
+    if(previo){
       history=[...history,{accion:"Editado",por:usuario.nombre,uid:usuario.id,fecha:now}];
     }
-    const report={...baseReport, createdAt: initial?.createdAt||now, history};
-    await Promise.all([
-      onSubmit(report, !!editingReport),
-      savePresupuestoProyecto(project, financiero)
-    ]);
-    verificarAlertasPresupuesto(project, financiero, cumAnterior);
+    const report={...baseReport, createdAt: previo?.createdAt||now, history};
+    // Solo el informe del último periodo del proyecto actualiza el presupuesto
+    // vigente (editar un informe viejo no debe pisar ajustes posteriores).
+    const ultimo=esUltimoPeriodo(reports, report);
+    const ok = await onSubmit(report, !!previo);
+    enviandoRef.current=false;
+    if(!ok){ setSending(false); return; } // error ya mostrado; los datos siguen aquí
+    setGuardado(report);
+    if(ultimo){
+      const presOk = await savePresupuestoProyecto(project, financiero);
+      if(!presOk) alert("⚠️ El informe se guardó, pero no se pudo actualizar el presupuesto del proyecto.");
+      verificarAlertasPresupuesto(project, financiero, cumAnterior);
+    }
     setSending(false);
+    // Queda en "Enviado" (botón bloqueado) hasta salir del formulario.
     setSent(true);
-    setTimeout(()=>setSent(false),3000);
   };
 
   const handleClick=()=>{ doSubmit(); };
@@ -229,9 +240,9 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
                 </div>
                 <div>
                   <label style={{color:C.muted,fontSize:12}}>Total a recaudar pre-adm. (COP)</label>
-                  <input type="number" style={INP} placeholder="$"
+                  <CurrencyInput style={INP} placeholder="$"
                     value={fr.lotesData?.totalRecaudar||""}
-                    onChange={e=>setFr(fi,"lotesData",{...fr.lotesData,totalRecaudar:+e.target.value})}/>
+                    onChange={v=>setFr(fi,"lotesData",{...fr.lotesData,totalRecaudar:+v||0})}/>
                 </div>
               </div>
             </div>
@@ -248,7 +259,7 @@ export function IngForm({onSubmit, editingReport, onCancelEdit, usuario, reports
                 <input style={INP} placeholder="Proveedor" value={g.proveedor} onChange={e=>setGasto(fi,gi,"proveedor",e.target.value)}/>
                 <select style={{...INP,color:estColor[g.estado]}} value={g.estado} onChange={e=>setGasto(fi,gi,"estado",e.target.value)}>{ESTADO_OPTS.map(s=><option key={s}>{s}</option>)}</select>
                 <input style={INP} placeholder="Descripción" value={g.descripcion} onChange={e=>setGasto(fi,gi,"descripcion",e.target.value)}/>
-                <input type="number" style={INP} placeholder="$ Valor" value={g.valor} onChange={e=>setGasto(fi,gi,"valor",e.target.value)}/>
+                <CurrencyInput style={INP} placeholder="$ Valor" value={g.valor} onChange={v=>setGasto(fi,gi,"valor",v)}/>
                 <select style={INP} value={g.centroCosto||""} onChange={e=>setGasto(fi,gi,"centroCosto",e.target.value)}>
                   <option value="">Escoge</option>
                   {g.centroCosto&&!CENTROS_COSTO.includes(g.centroCosto)&&<option>{g.centroCosto}</option>}

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { C, INP, BTN_SM, SEM_COLOR, SEM_LABEL, ACTIVIDADES_CATALOGO, MACHINES, OPERADORES_OPTS, UNIDADES, ETAPAS } from "../lib/constants.js";
-import { fmt } from "../lib/helpers.js";
+import { fmt, parseNumeroCO } from "../lib/helpers.js";
 import { cambiarMiPin, loadMiCorreo, guardarContactoNotificacion } from "../lib/api.js";
 
 // ── LOGO ──────────────────────────────────────────────────────────────────────
@@ -262,7 +262,7 @@ export function ActivityRow({act, onChange, onRemove}){
           <option value="">Operadores</option>
           {OPERADORES_OPTS.map(o=><option key={o} value={o}>{o}</option>)}
         </select>
-        <input style={INP} placeholder="0" value={act.cantidad} onChange={e=>onChange("cantidad",e.target.value)}/>
+        <NumeroInput style={INP} placeholder="0" value={act.cantidad} onChange={v=>onChange("cantidad",v)}/>
         <select style={INP} value={act.unidad} onChange={e=>onChange("unidad",e.target.value)}>
           {UNIDADES.map(u=><option key={u} value={u}>{u}</option>)}
         </select>
@@ -286,22 +286,56 @@ export function ActivityRow({act, onChange, onRemove}){
   );
 }
 
+// Plata en pesos. Se lee en formato colombiano con parseNumeroCO ("." miles,
+// "," decimales): "$ 2.500.000,00" = 2.500.000 (antes quitaba todo lo que no
+// fuera dígito y quedaba 250.000.000). Los centavos se redondean (COP).
+// Mientras se escribe se conserva el texto tal cual; onChange recibe el valor
+// en pesos como string de dígitos ("" si está vacío o no es un número).
 export function CurrencyInput({value, onChange, style, placeholder}){
-  const [editing,setEditing]=useState(false);
-  const display=editing||(value===""||value===undefined||value===null)
-    ? (value===0||value==="0"?"":String(value||""))
-    : (value!==""&&+value>0 ? fmt(+value) : "");
+  const [texto,setTexto]=useState(null); // null = no se está editando
+  const display=texto!==null ? texto
+    : (value!==""&&value!==undefined&&value!==null&&+value>0 ? fmt(+value) : "");
   return (
     <input
       type="text"
+      inputMode="decimal"
       style={style}
       placeholder={placeholder||"$"}
       value={display}
-      onFocus={()=>setEditing(true)}
-      onBlur={()=>setEditing(false)}
+      onFocus={()=>setTexto(value===0||value==="0"||value==null?"":String(value))}
+      onBlur={()=>setTexto(null)}
       onChange={e=>{
-        const raw=e.target.value.replace(/[^0-9]/g,"");
-        onChange(raw);
+        setTexto(e.target.value);
+        // En pesos no hay centavos: "150,000" es 150.000, no 150.
+        const t=e.target.value.trim();
+        const n=parseNumeroCO(/^[$\s]*\d{1,3},\d{3}$/.test(t) ? t.replace(",","") : t);
+        onChange(n===null?"":String(Math.round(n)));
+      }}
+    />
+  );
+}
+
+// Cantidades (m³, horas...) en formato colombiano: "2,5" = 2.5, "1.500" = 1500.
+// onChange recibe un number (o "" si está vacío / no es número) para que
+// +valor funcione en todos lados; fuera de foco se muestra en formato es-CO.
+// Un string guardado (informes viejos, texto libre) se lee con parseNumeroCO.
+const numeroLegible=(v)=>{ const n=typeof v==="number"?v:parseNumeroCO(v); return n===null||!Number.isFinite(n)?(v==null?"":String(v)):n.toLocaleString("es-CO",{maximumFractionDigits:4}); };
+export function NumeroInput({value, onChange, style, placeholder, disabled}){
+  const [texto,setTexto]=useState(null);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      style={style}
+      placeholder={placeholder}
+      disabled={disabled}
+      value={texto!==null ? texto : numeroLegible(value)}
+      onFocus={()=>setTexto(numeroLegible(value))}
+      onBlur={()=>setTexto(null)}
+      onChange={e=>{
+        setTexto(e.target.value);
+        const n=parseNumeroCO(e.target.value);
+        onChange(n===null?"":n);
       }}
     />
   );

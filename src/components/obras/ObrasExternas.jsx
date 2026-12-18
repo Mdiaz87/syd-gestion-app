@@ -98,6 +98,7 @@ export function ObrasExternas({ usuario, usuarios }) {
         <SubTabs tabs={[["panel", "📊 Panel"], ["cotizaciones", `🧾 Cotizaciones${enviadas.length ? ` (${enviadas.length})` : ""}`], ["obras", `🏗️ Obras (${activas.length})`], ["casas", `🏠 Mi Casa con SYD${casasVivas ? ` (${casasVivas})` : ""}`], ["catalogo", "💲 Lista de precios"], ["clientes", `👤 Clientes (${clientes.length})`]]}
           activo={tab} onChange={(t) => { setTab(t); if (t !== "obras") setObraAbierta(null); }} />
       </div>
+      {r?.incompleto && <div style={{ background: C.warn + "14", border: `1px solid ${C.warn}`, borderRadius: 10, padding: "8px 12px", fontSize: 12.5, marginBottom: 10 }}>⚠️ Algunos datos de las obras no cargaron: los totales y alertas pueden estar incompletos. <button onClick={cargar} style={{ marginLeft: 6, cursor: "pointer" }}>Reintentar</button></div>}
       {!r ? <div style={{ color: C.muted }}>Cargando...</div> : <>
         {tab === "panel" && (
           <div>

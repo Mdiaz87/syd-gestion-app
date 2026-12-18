@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { C, INP, BTN_SM, ACTIVIDADES_CATALOGO, UNIDADES, ETAPAS } from "../lib/constants.js";
 import { loadPlanesSemanales, guardarPlanSemanal, loadObligacionesInformes, loadPartidasVigentes } from "../lib/api.js";
-import { Card, SectionTitle } from "./ui.jsx";
+import { Card, SectionTitle, NumeroInput } from "./ui.jsx";
+import { fechaCO } from "../lib/helpers.js";
 import { actividadesRecientes, cotejarPlan, revisarPlan, estadoEntrega, hoyColombia, lunesDeFecha, sumarDias, esFestivo } from "../../supabase/functions/_shared/plan-semanal.js";
 
 // ── PLAN SEMANAL DE LOS INGENIEROS ────────────────────────────────────────────
@@ -88,7 +89,7 @@ function Editor({ plan, project, semana, usuario, sugerencias, onGuardado }) {
               </div>
               <div>
                 <label style={{ color: C.muted, fontSize: 11 }}>Meta</label>
-                <input style={{ ...INP, ...(faltaMeta(f) && (intentoEnviar || plan?.estado === "borrador") ? { border: `1.5px solid ${C.danger}`, background: C.danger + "0c" } : {}) }} type="number" min="0" placeholder={faltaMeta(f) ? "Falta" : ""} value={f.meta} onChange={e => set(f.id, "meta", e.target.value)} />
+                <NumeroInput style={{ ...INP, ...(faltaMeta(f) && (intentoEnviar || plan?.estado === "borrador") ? { border: `1.5px solid ${C.danger}`, background: C.danger + "0c" } : {}) }} placeholder={faltaMeta(f) ? "Falta" : ""} value={f.meta} onChange={v => set(f.id, "meta", v)} />
               </div>
               <div>
                 <label style={{ color: C.muted, fontSize: 11 }}>Unidad</label>
@@ -160,7 +161,7 @@ function Cotejo({ plan, cotejo, puedeEscribir, onMotivo }) {
           )}
         </div>
       )}
-      {plan.autor && <div style={{ color: C.muted, fontSize: 12, marginTop: 10 }}>Plan de {plan.autor}{plan.enviado_at ? `, enviado el ${new Date(plan.enviado_at).toLocaleDateString("es-CO")}` : ""}.</div>}
+      {plan.autor && <div style={{ color: C.muted, fontSize: 12, marginTop: 10 }}>Plan de {plan.autor}{plan.enviado_at ? `, enviado el ${fechaCO(plan.enviado_at)}` : ""}.</div>}
     </Card>
   );
 }

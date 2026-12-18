@@ -1,23 +1,30 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { C, INP, BTN_SM, PROJECTS, CLIMA_OPTS, DAY_NAMES } from "../lib/constants.js";
-import { getMondayStr, emptyDay, emptyAct, proyectosDeInformes } from "../lib/helpers.js";
+import { getMondayStr, emptyDay, emptyAct, proyectosDeInformes, hoyCO, numCO } from "../lib/helpers.js";
+import { contarFotos } from "../lib/api.js";
 import { Card, SectionTitle, ActivityRow, PhotoUpload } from "./ui.jsx";
 
 // ── COORDINADOR FORM ──────────────────────────────────────────────────────────
 export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
   const initial = editingReport;
-  // Informes de antes del sistema de semana única no tienen "estado" guardado;
-  // como ya fueron enviados en su momento, se tratan como "enviado" al editarlos.
-  const estadoActual = initial ? (initial.estado || "enviado") : undefined;
   const proyectosDisponibles = initial?.project && !proyectosDeInformes(usuario).includes(initial.project)
     ? [initial.project, ...proyectosDeInformes(usuario)] : proyectosDeInformes(usuario);
   const [project,setProject]=useState(initial?.project||proyectosDisponibles[0]);
-  const author = initial?.author || usuario.nombre;
   const [avObra,setAvObra]=useState(initial?.avanceObra||0);
   const [days,setDays]=useState(initial?.days||Array.from({length:7},emptyDay));
   const [resumen,setResumen]=useState(initial?.resumen||"");
   const [sending,setSending]=useState(false);
   const [sent,setSent]=useState(false);
+  // Último informe guardado desde este formulario: el siguiente guardado lo
+  // actualiza (mismo id) en vez de crear otro (antes el Directivo creaba un
+  // borrador nuevo con cada "Guardar progreso").
+  const [guardado,setGuardado]=useState(null);
+  const enviandoRef=useRef(false);
+  const previo = guardado && (!initial || initial.id===guardado.id) ? guardado : initial;
+  const author = previo?.author || usuario.nombre;
+  // Informes de antes del sistema de semana única no tienen "estado" guardado;
+  // como ya fueron enviados en su momento, se tratan como "enviado" al editarlos.
+  const estadoActual = previo ? (previo.estado || "enviado") : undefined;
 
   const chgProj=p=>{setProject(p);};
   const setDay=(i,k,v)=>setDays(ds=>ds.map((d,j)=>j===i?{...d,[k]:v}:d));
@@ -31,23 +38,32 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
 
   // modo: "borrador" | "enviado" | "edicion"
   const doSubmit=async(modo="borrador")=>{
+    if(enviandoRef.current) return; // doble clic
     if(modo!=="borrador"){
       const tieneActividad=days.some(d=>d.activities.some(a=>a.actividad));
       if(!tieneActividad){
         alert("⚠️ Agrega al menos una actividad en algún día antes de enviar el informe.");
         return;
       }
+      // Las fotos de un borrador no se guardan en la base: si se recargó la
+      // app, se perdieron y hay que volver a subirlas antes de enviar.
+      const perdidas=+previo?.fotosNoGuardadas||0;
+      if(modo==="enviado"&&perdidas>contarFotos({days})&&!window.confirm(`⚠️ Este borrador tenía ${perdidas} foto${perdidas===1?"":"s"} que no se guardaron (las fotos solo se conservan mientras no se recargue o cierre la app). Ahora el informe tiene ${contarFotos({days})}.\n\n¿Enviar así de todos modos? (Cancela para volver a agregarlas.)`)) return;
     }
+    enviandoRef.current=true;
     setSending(true);
     const now=new Date().toISOString();
-    const semana=initial?.semana||getMondayStr();
+    const semana=previo?.semana||getMondayStr();
     const nuevoEstado=modo==="borrador"?"borrador":"enviado";
     const baseReport={
-      id: initial?.id || Date.now(),
+      id: previo?.id || Date.now(),
       type:"semanal",role:"Coordinador",project,author,
-      coordinadorId:usuario.id,
+      // Dueño del informe: se conserva el de quien lo creó (un Directivo que
+      // corrige no se lo apropia). autorId = id de perfil del autor.
+      coordinadorId:previo?.coordinadorId||usuario.id,
+      autorId:previo ? (previo.autorId||null) : usuario.id,
       avanceObra:+avObra,avanceRecursos:0,
-      date:days[0]?.date||new Date().toISOString().slice(0,10),
+      date:days[0]?.date||previo?.date||hoyCO(),
       semana,
       estado:nuevoEstado,
       days,resumen,
@@ -55,15 +71,25 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
       novelties:days.map(d=>d.novelties).filter(Boolean).join(" | ")||"Sin novedades",
     };
     const accionHist=modo==="enviado"?"Enviado":modo==="edicion"?"Editado":"Guardado";
-    let history = initial?.history || [{accion:"Creado",por:author,uid:usuario.id,fecha:initial?.createdAt||now}];
-    if(initial){
+    let history = previo?.history || [{accion:"Creado",por:author,uid:usuario.id,fecha:previo?.createdAt||now}];
+    if(previo){
       history=[...history,{accion:accionHist,por:usuario.nombre,uid:usuario.id,fecha:now}];
     }
-    const report={...baseReport, createdAt: initial?.createdAt||now, history};
-    await onSubmit(report, !!initial);
+    if(previo?.fotosNoGuardadas) baseReport.fotosNoGuardadas=previo.fotosNoGuardadas;
+    const report={...baseReport, createdAt: previo?.createdAt||now, history};
+    const ok = await onSubmit(report, !!previo);
+    enviandoRef.current=false;
     setSending(false);
+    if(!ok) return; // el error ya se mostró; los datos siguen en el formulario
+    setGuardado(report);
     setSent(modo);
-    setTimeout(()=>setSent(false),3000);
+    if(modo==="borrador"){
+      const n=contarFotos(report);
+      if(n>0) alert(`💾 Progreso guardado. Ojo: las ${n} foto${n===1?"":"s"} NO quedan guardadas en el borrador; solo se conservan mientras no recargues ni cierres la app, y salen con el informe al darle "Enviar". No recargues la página antes de enviarlo.`);
+      // Un borrador se puede seguir editando y guardando (actualiza el mismo).
+      setTimeout(()=>setSent(false),3000);
+    }
+    // Enviado o corregido: el botón queda bloqueado hasta salir del formulario.
   };
 
   return (
@@ -165,7 +191,7 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
               const equipo=act.equipo==="Otro"?act.equipoOtro:act.equipo;
               if(!equipo) return;
               const personal=act.personal==="Otro"?act.personalOtro:act.personal;
-              const cant=+act.cantidad||0;
+              const cant=numCO(act.cantidad);
               const unidad=act.unidad==="Otro"?act.unidadOtro:act.unidad;
               if(!equipos[equipo]) equipos[equipo]={horas:0,dias:new Set(),personal:new Set()};
               if(unidad==="horas"&&cant>0) equipos[equipo].horas+=cant;
@@ -179,7 +205,7 @@ export function CoordForm({onSubmit, editingReport, onCancelEdit, usuario}){
           days.forEach(day=>{
             day.activities.forEach(act=>{
               const nombre=act.actividad==="Otro"?act.actividadOtro:act.actividad;
-              const cant=+act.cantidad||0;
+              const cant=numCO(act.cantidad);
               if(!nombre||!cant) return;
               const unidad=act.unidad==="Otro"?act.unidadOtro:act.unidad;
               const key=`${nombre}||${act.etapa}||${unidad}`;

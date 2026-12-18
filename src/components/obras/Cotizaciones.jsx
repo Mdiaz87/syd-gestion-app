@@ -155,30 +155,48 @@ function Editor({ cot: cot0, clientes, setClientes, catalogo, usuario, onVolver,
     setOcupado(true); const nueva = await nuevaVersionCotizacion(cot, items); setOcupado(false);
     if (nueva) { onCambio(); setCot(nueva); loadItemsCotizacion(nueva.id).then(setItems); setSucio(false); }
   };
+  // Crea la obra, copia los ítems y deja la OC en borrador. Solo cuando los
+  // ítems quedaron copiados se marca la cotización con su obra; si algo falla
+  // se borra la obra a medio crear y se puede reintentar sin duplicarla.
   const crearObra = async () => {
+    if (ocupado) return;
     setOcupado(true);
-    const obra = await guardar("oe_obras", {
-      cliente_id: cot.cliente_id, cotizacion_id: cot.id, nombre: cot.titulo, direccion: cot.lugar || null, estado: "por_iniciar",
-      responsable_id: usuario.id, responsable_nombre: usuario.nombre, modalidad: cot.modalidad, forma_precio: cot.forma_precio,
-      admin_pct: cot.forma_precio === "aiu" ? cot.admin_pct : 0, imprev_pct: cot.forma_precio === "aiu" ? cot.imprev_pct : 0, util_pct: cot.forma_precio === "aiu" ? cot.util_pct : 0,
-      iva_pct: cot.iva_pct, anticipo_pct: cot.anticipo_pct,
-    });
-    if (obra) {
-      const ok = await reemplazarHijos("oe_obra_items", "obra_id", obra.id, itemsParaObra(cot, items));
-      await guardar("oe_cotizaciones", { id: cot.id, obra_id: obra.id });
+    try {
+      const existentes = await listar("oe_obras", { filtro: { cotizacion_id: cot.id } });
+      if (!existentes) { alert("⚠️ No se pudo revisar si la obra ya existía. Intenta de nuevo."); return; }
+      let obra = existentes[0] || null, nueva = false;
+      if (!obra) {
+        obra = await guardar("oe_obras", {
+          cliente_id: cot.cliente_id, cotizacion_id: cot.id, nombre: cot.titulo, direccion: cot.lugar || null, estado: "por_iniciar",
+          responsable_id: usuario.id, responsable_nombre: usuario.nombre, modalidad: cot.modalidad, forma_precio: cot.forma_precio,
+          admin_pct: cot.forma_precio === "aiu" ? cot.admin_pct : 0, imprev_pct: cot.forma_precio === "aiu" ? cot.imprev_pct : 0, util_pct: cot.forma_precio === "aiu" ? cot.util_pct : 0,
+          iva_pct: cot.iva_pct, anticipo_pct: cot.anticipo_pct,
+        });
+        if (!obra) return;
+        nueva = true;
+      }
+      let its = await listar("oe_obra_items", { filtro: { obra_id: obra.id }, orden: "orden" });
+      if (its && !its.length && items.length) {
+        const ok = await reemplazarHijos("oe_obra_items", "obra_id", obra.id, itemsParaObra(cot, items));
+        its = ok ? await listar("oe_obra_items", { filtro: { obra_id: obra.id }, orden: "orden" }) : null;
+      }
+      if (!its || (items.length && !its.length)) {
+        if (nueva) await borrar("oe_obras", obra.id);
+        alert("⚠️ No se pudieron copiar las actividades a la obra. No quedó nada a medias: intenta de nuevo.");
+        return;
+      }
       // Sin OC aprobada por el cliente no se trabaja: queda lista en borrador
       // con todo el presupuesto para que el ingeniero la revise y la envíe.
-      const its = ok ? await listar("oe_obra_items", { filtro: { obra_id: obra.id }, orden: "orden" }) : null;
-      if (its?.length) {
+      const ocs = await listar("oe_ordenes_compra", { filtro: { obra_id: obra.id }, orden: null });
+      if (ocs && !ocs.length) {
         const lineas = its.map((it) => ({ item_id: it.id, descripcion: it.descripcion, unidad: it.unidad, cantidad: +it.cantidad || 0, precio_unitario: +it.precio_unitario || 0 })).filter((x) => x.cantidad > 0);
         const t = totalesOC(obra, lineas);
-        await guardar("oe_ordenes_compra", { obra_id: obra.id, numero: 1, descripcion: `Ejecución según cotización ${numeroCot(cot)}`, items: lineas, base: t.base, total: t.total });
+        if (!(await guardar("oe_ordenes_compra", { obra_id: obra.id, numero: 1, descripcion: `Ejecución según cotización ${numeroCot(cot)}`, items: lineas, base: t.base, total: t.total }))) alert("La obra quedó creada, pero no se pudo armar la orden de compra en borrador. Créala en la pestaña Órdenes de compra.");
       }
-      setOcupado(false); onCambio();
-      if (ok) onIrObra(obra.id);
-      return;
-    }
-    setOcupado(false);
+      const g = await guardar("oe_cotizaciones", { id: cot.id, obra_id: obra.id });
+      if (!g) { alert("La obra quedó creada, pero no se pudo enlazar con la cotización. Vuelve a darle \"Crear la obra\": no se duplica."); return; }
+      setCot(g); onCambio(); onIrObra(obra.id);
+    } finally { setOcupado(false); }
   };
 
   if (!items) return <div style={{ color: C.muted }}>Cargando...</div>;
@@ -333,9 +351,9 @@ export function Cotizaciones({ usuario, abrirId, onIrObra }) {
   const cargar = async () => {
     const [c, cl, cat] = await Promise.all([loadCotizaciones(), loadClientes(), loadCatalogo()]);
     setCots(c || []); setClientes(cl || []); setCatalogo(cat || []);
-    // Totales de la lista
-    const { supabase } = await import("../../supabase.js");
-    const { data } = await supabase.from("oe_cotizacion_items").select("*");
+    // Totales de la lista: solo los ítems de estas cotizaciones, todos (sin el tope de 1.000 filas).
+    const data = c?.length ? await listar("oe_cotizacion_items", { filtro: { cotizacion_id: c.map((k) => k.id) }, orden: null }) : [];
+    if (data == null) console.error("No se cargaron los ítems de las cotizaciones: los totales de la lista pueden salir en $0.");
     const porCot = {}; (data || []).forEach((x) => { (porCot[x.cotizacion_id] = porCot[x.cotizacion_id] || []).push(x); });
     setTotales(Object.fromEntries((c || []).map((k) => [k.id, totalesCotizacion(k, porCot[k.id] || []).total])));
   };
@@ -373,7 +391,7 @@ export function Cotizaciones({ usuario, abrirId, onIrObra }) {
             <div key={c.id} onClick={() => setAbierta(c)} style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: "10px 14px", cursor: "pointer", display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
               <div>
                 <div style={{ fontWeight: 700, color: C.text }}><span style={{ color: C.muted, fontWeight: 600 }}>{numeroCot(c)}</span> · {c.titulo}</div>
-                <div style={{ color: C.muted, fontSize: 12 }}>{clientePor[c.cliente_id] || "Sin cliente"} · {c.modalidad === "mano_obra" ? "Mano de obra" : "Todo costo"} · {c.forma_precio === "aiu" ? "AIU" : "Precio final"} · {c.creado_nombre} · {new Date(c.created_at).toLocaleDateString("es-CO")}</div>
+                <div style={{ color: C.muted, fontSize: 12 }}>{clientePor[c.cliente_id] || "Sin cliente"} · {c.modalidad === "mano_obra" ? "Mano de obra" : "Todo costo"} · {c.forma_precio === "aiu" ? "AIU" : "Precio final"} · {c.creado_nombre} · {new Date(c.created_at).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}</div>
               </div>
               <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                 <b style={{ color: C.blue }}>{$(totales[c.id] || 0)}</b>

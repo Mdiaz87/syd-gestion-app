@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { C, INP, BTN_SM } from "../lib/constants.js";
 import { Card } from "./ui.jsx";
+import { hoyCO, ZONA_CO } from "../lib/helpers.js";
 
 // Mensajes internos (Miguel, 2026-11-10). Copia del mismo archivo de SYD
 // Gestión (src/modules/mensajes/Mensajes.jsx); solo cambian los imports de arriba: cada app le pasa su
@@ -16,10 +17,11 @@ const ESTADO_PAGO = {
 const fmt = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(Number(n) || 0);
 function cuando(iso) {
   if (!iso) return '';
-  const d = new Date(iso), hoy = new Date();
-  const mismoDia = d.toDateString() === hoy.toDateString();
-  return mismoDia ? d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })
-    : d.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  // Hora de Colombia, sin importar la zona del dispositivo.
+  const d = new Date(iso);
+  const mismoDia = hoyCO(d) === hoyCO();
+  const hora = d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', timeZone: ZONA_CO });
+  return mismoDia ? hora : d.toLocaleDateString('es-CO', { day: 'numeric', month: 'short', timeZone: ZONA_CO }) + ' ' + hora;
 }
 
 // Formulario para escribir un mensaje nuevo (también lo usa "Escribir sobre esto").
@@ -191,9 +193,18 @@ function Conversacion({ api, id, onIrARegistro, onCambio }) {
   const [enviando, setEnviando] = useState(false);
   const finRef = useRef(null);
   const ultimoId = useRef(null);
+  // Conversación abierta ahora: una respuesta de abrir() que llega tarde, de
+  // otra conversación, se descarta (antes se cruzaban al cambiar rápido).
+  const idActual = useRef(id);
+  idActual.current = id;
 
-  const cargar = () => api.abrir(id).then(d => { setC(d); onCambio?.(); }).catch(e => setError(e.message));
-  useEffect(() => { cargar(); const t = setInterval(cargar, 15000); return () => clearInterval(t); }, [id]);
+  const cargar = () => {
+    const pedido = id;
+    return api.abrir(pedido)
+      .then(d => { if (idActual.current !== pedido) return; setC(d); onCambio?.(); })
+      .catch(e => { if (idActual.current === pedido) setError(e.message); });
+  };
+  useEffect(() => { setC(null); setError(''); cargar(); const t = setInterval(cargar, 15000); return () => clearInterval(t); }, [id]);
   useEffect(() => {
     const ult = c?.mensajes?.[c.mensajes.length - 1]?.id;
     if (ult && ult !== ultimoId.current) { ultimoId.current = ult; finRef.current?.scrollIntoView({ block: 'nearest' }); }

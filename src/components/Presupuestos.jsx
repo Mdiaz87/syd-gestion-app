@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { C, INP, BTN_SM, PROJECTS, PROYECTOS_SIN_OBRA, UNIDADES } from "../lib/constants.js";
 import { fmt } from "../lib/helpers.js";
 import { loadPresupuestos, loadPartidas, guardarPresupuesto, guardarPartidas, borrarPresupuesto, crearVersionPresupuesto, loadEjecucionManual, guardarEjecucionManual, borrarEjecucionManual, asignarPartidaCuenta } from "../lib/api.js";
@@ -435,13 +435,14 @@ function Control({ pres, partidas, cuentas, reports, usuario, puedeEditarProyect
   );
 }
 
-function Editor({ pres, usuario, puedeEditarProyecto, cuentas, reports, onRefreshCuentas, onVolver, onCambio }) {
+function Editor({ pres, lista = [], usuario, puedeEditarProyecto, cuentas, reports, onRefreshCuentas, onVolver, onAbrir, onCambio }) {
   const [partidas, setPartidas] = useState(null);
   const [cab, setCab] = useState({ nombre: pres.nombre, fecha_inicio: pres.fecha_inicio || "", fecha_fin: pres.fecha_fin || "" });
   const [guardado, setGuardado] = useState(null);
   const [nota, setNota] = useState("");
   const [trabajando, setTrabajando] = useState(false);
   const [aviso, setAviso] = useState(null);
+  const creandoVersion = useRef(false);
 
   useEffect(() => { loadPartidas(pres.id).then(ps => { setPartidas(ps); setGuardado(JSON.stringify(ps)); }); }, [pres.id]);
 
@@ -471,6 +472,20 @@ function Editor({ pres, usuario, puedeEditarProyecto, cuentas, reports, onRefres
 
   if (!partidas) return <div style={{ color: C.muted }}>Cargando...</div>;
   const esAprobador = usuario.esSuperAdmin;
+  // Versión siguiente que ya está en curso (borrador o en aprobación): no se crea otra.
+  const versionAbierta = lista.find(p => p.id !== pres.id && ["borrador", "en_revision"].includes(p.estado)
+    && (p.base_id === pres.id || (p.project === pres.project && p.nombre === pres.nombre && p.version > pres.version)));
+  // Una versión cuya base ya no está vigente (otra versión la reemplazó) no se debe aprobar: duplicaría el gasto.
+  const base = pres.base_id ? lista.find(p => p.id === pres.base_id) : null;
+  const baseNoVigente = !!(base && base.estado !== "vigente");
+  const crearVersion = async () => {
+    if (creandoVersion.current || versionAbierta) return;
+    creandoVersion.current = true; setTrabajando(true);
+    try {
+      const nuevo = await crearVersionPresupuesto(pres, partidas, usuario);
+      if (nuevo) onCambio(nuevo); else avisar("⚠️ No se pudo crear la versión nueva.");
+    } finally { creandoVersion.current = false; setTrabajando(false); }
+  };
 
   return (
     <div>
@@ -480,7 +495,7 @@ function Editor({ pres, usuario, puedeEditarProyecto, cuentas, reports, onRefres
           <div style={{ flex: "1 1 320px" }}>
             {editable ? <input style={{ ...INP, fontSize: 17, fontWeight: 800, color: C.blue }} value={cab.nombre} onChange={e => setCab(c => ({ ...c, nombre: e.target.value }))} />
               : <div style={{ fontSize: 18, fontWeight: 800, color: C.blue }}>{pres.nombre}</div>}
-            <div style={{ color: C.muted, fontSize: 12.5, marginTop: 4 }}>{pres.project} · Versión {pres.version} · <Pill e={pres.estado} />{pres.creado_nombre ? ` · Creado por ${pres.creado_nombre}` : ""}{pres.aprobado_nombre ? ` · Aprobado por ${pres.aprobado_nombre} el ${new Date(pres.aprobado_at).toLocaleDateString("es-CO")}` : ""}</div>
+            <div style={{ color: C.muted, fontSize: 12.5, marginTop: 4 }}>{pres.project} · Versión {pres.version} · <Pill e={pres.estado} />{pres.creado_nombre ? ` · Creado por ${pres.creado_nombre}` : ""}{pres.aprobado_nombre ? ` · Aprobado por ${pres.aprobado_nombre} el ${new Date(pres.aprobado_at).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}` : ""}</div>
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
             <label style={{ fontSize: 11.5, color: C.muted }}>Inicio{editable ? <input style={{ ...INP, padding: "5px 8px" }} type="date" value={cab.fecha_inicio} onChange={e => setCab(c => ({ ...c, fecha_inicio: e.target.value }))} /> : <div style={{ color: C.text, fontSize: 13 }}>{fechaCorta(pres.fecha_inicio)}</div>}</label>
@@ -499,17 +514,20 @@ function Editor({ pres, usuario, puedeEditarProyecto, cuentas, reports, onRefres
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           {editable && <button onClick={guardar} disabled={trabajando || !cambios} style={{ background: cambios ? C.blue : C.border, color: "#fff", border: "none", borderRadius: 12, padding: "10px 18px", fontWeight: 700, cursor: cambios ? "pointer" : "default" }}>{trabajando ? "Guardando..." : cambios ? "Guardar cambios" : "Sin cambios por guardar"}</button>}
           {editable && <button onClick={() => cambiarEstado("en_revision", { notas: null })} disabled={trabajando || !partidas.length} style={{ ...BTN_SM, padding: "10px 16px", color: C.green, borderColor: C.green, fontWeight: 700 }}>Enviar a aprobación de Miguel</button>}
-          {editable && pres.version === 1 && <button onClick={async () => { if (window.confirm("¿Borrar este presupuesto en borrador?")) { if (await borrarPresupuesto(pres.id)) { onCambio(); onVolver(); } } }} style={{ ...BTN_SM, padding: "10px 14px", color: C.danger }}>Borrar borrador</button>}
+          {editable && <button onClick={async () => { if (window.confirm(pres.version > 1 ? `¿Borrar este borrador de la versión ${pres.version}? La versión vigente no cambia.` : "¿Borrar este presupuesto en borrador?")) { if (await borrarPresupuesto(pres.id)) { onCambio(); onVolver(); } } }} style={{ ...BTN_SM, padding: "10px 14px", color: C.danger }}>Borrar borrador</button>}
           {pres.estado === "en_revision" && puedeEditarProyecto && !esAprobador && <span style={{ color: C.muted, fontSize: 13 }}>Esperando la aprobación de Miguel. <button onClick={() => cambiarEstado("borrador")} style={{ ...BTN_SM, marginLeft: 6 }}>Retirar para corregir</button></span>}
           {pres.estado === "en_revision" && esAprobador && (
             <>
-              <button onClick={() => cambiarEstado("vigente", { aprobado_por: usuario.id, aprobado_nombre: usuario.nombre, aprobado_at: new Date().toISOString(), notas: null })} disabled={trabajando} style={{ background: C.green, color: "#fff", border: "none", borderRadius: 12, padding: "10px 18px", fontWeight: 700, cursor: "pointer" }}>✅ Aprobar</button>
+              {baseNoVigente
+                ? <span style={{ color: C.danger, fontSize: 13 }}>⚠️ La versión {base.version} en que se basa ya no está vigente (otra versión la reemplazó). Aprobar esta contaría el gasto dos veces: devuélvela o bórrala.</span>
+                : <button onClick={() => cambiarEstado("vigente", { aprobado_por: usuario.id, aprobado_nombre: usuario.nombre, aprobado_at: new Date().toISOString(), notas: null })} disabled={trabajando} style={{ background: C.green, color: "#fff", border: "none", borderRadius: 12, padding: "10px 18px", fontWeight: 700, cursor: "pointer" }}>✅ Aprobar</button>}
               <input style={{ ...INP, flex: "1 1 220px" }} placeholder="Qué debe corregir (para devolverlo)" value={nota} onChange={e => setNota(e.target.value)} />
               <button onClick={() => { if (!nota.trim()) { avisar("⚠️ Escribe qué debe corregir."); return; } cambiarEstado("borrador", { notas: `Devuelto por ${usuario.nombre}: ${nota.trim()}` }); }} disabled={trabajando} style={{ ...BTN_SM, padding: "10px 14px", color: C.warn, borderColor: C.warn, fontWeight: 700 }}>Devolver</button>
             </>
           )}
-          {pres.estado === "vigente" && puedeEditarProyecto && (
-            <button onClick={async () => { setTrabajando(true); const nuevo = await crearVersionPresupuesto(pres, partidas, usuario); setTrabajando(false); if (nuevo) { onCambio(nuevo); } else avisar("⚠️ No se pudo crear la versión nueva."); }} disabled={trabajando} style={{ ...BTN_SM, padding: "10px 16px", color: C.blueMid, borderColor: C.blueMid, fontWeight: 700 }}>Crear versión {pres.version + 1} para modificarlo</button>
+          {pres.estado === "vigente" && puedeEditarProyecto && (versionAbierta
+            ? <span style={{ color: C.muted, fontSize: 13 }}>Ya hay una versión {versionAbierta.version} {versionAbierta.estado === "borrador" ? "en borrador" : "en aprobación"}. <button onClick={() => onAbrir?.(versionAbierta.id)} style={{ ...BTN_SM, marginLeft: 6 }}>Abrir versión {versionAbierta.version} →</button></span>
+            : <button onClick={crearVersion} disabled={trabajando} style={{ ...BTN_SM, padding: "10px 16px", color: C.blueMid, borderColor: C.blueMid, fontWeight: 700 }}>{trabajando ? "Creando..." : `Crear versión ${pres.version + 1} para modificarlo`}</button>
           )}
         </div>
         {pres.estado === "vigente" && <div style={{ color: C.muted, fontSize: 12, marginTop: 8 }}>Un presupuesto aprobado no se edita: la versión nueva arranca como copia, se corrige y se envía a aprobación. Al aprobarla, esta queda como "Reemplazado".</div>}
@@ -535,7 +553,7 @@ export function Presupuestos({ usuario, cuentas = [], reports = [], onRefreshCue
 
   if (!lista) return <div style={{ color: C.muted }}>Cargando...</div>;
   const pres = abierto && lista.find(p => p.id === abierto);
-  if (pres) return <Editor key={pres.id + pres.estado} pres={pres} usuario={usuario} puedeEditarProyecto={aCargo.includes(pres.project)} cuentas={cuentas} reports={reports} onRefreshCuentas={onRefreshCuentas} onVolver={() => setAbierto(null)} onCambio={(nuevo) => recargar(nuevo)} />;
+  if (pres) return <Editor key={pres.id + pres.estado} pres={pres} lista={lista} onAbrir={setAbierto} usuario={usuario} puedeEditarProyecto={aCargo.includes(pres.project)} cuentas={cuentas} reports={reports} onRefreshCuentas={onRefreshCuentas} onVolver={() => setAbierto(null)} onCambio={(nuevo) => recargar(nuevo)} />;
 
   const delProyecto = lista.filter(p => p.project === proyecto && (verReemplazados || p.estado !== "reemplazado"));
   const puedeCrear = aCargo.includes(proyecto);

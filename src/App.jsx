@@ -115,7 +115,12 @@ export default function App(){
     const { data:{ session } } = await supabase.auth.getSession();
     if(session && u!==null){
       const v=u.find(x=>x.id===session.user.id&&x.activo);
-      if(v) setUsuario(shapeUsuario(v));
+      if(v){
+        setUsuario(shapeUsuario(v));
+        // Sesión restaurada al abrir la app: pestaña inicial según el rol
+        // (antes todos caían en el Dashboard del Directivo).
+        if(!usuario) setTab(v.rol==="Directivo"?"dashboard":"nuevo");
+      }
     }
     if(r===null){
       setLoadError(true);
@@ -151,26 +156,31 @@ export default function App(){
     setImportando(false);
   };
 
+  // Devuelve true solo si el informe quedó guardado en la base. Si falla, no
+  // se toca la lista ni sale correo, y el formulario conserva lo escrito.
   const submit=async(r0, wasEditing)=>{
     // El PDF a Drive + correo a destinatarios sale UNA vez, al enviar. Guardar
     // borrador no manda nada; corregir un informe ya enviado manda un solo
     // correo marcado "[Corrección]". (Antes cada guardado mandaba el correo.)
     const anterior = reports.find(x=>x.id===r0.id);
-    const yaEnviado = !!(anterior?.correoEnviadoAt || (wasEditing && anterior?.estado!=="borrador"));
-    const motivo = r0.estado==="borrador" ? null : !yaEnviado ? "nuevo" : wasEditing ? "correccion" : null;
+    // Si el informe ya está en la lista (p. ej. el formulario ya lo guardó una
+    // vez), se actualiza en vez de insertar otro.
+    const esEdicion = !!wasEditing || !!anterior;
+    const yaEnviado = !!(anterior?.correoEnviadoAt || (esEdicion && anterior?.estado!=="borrador"));
+    const motivo = r0.estado==="borrador" ? null : !yaEnviado ? "nuevo" : esEdicion ? "correccion" : null;
     const r = motivo ? {...r0, correoEnviadoAt:new Date().toISOString()} : {...r0, correoEnviadoAt: anterior?.correoEnviadoAt || r0.correoEnviadoAt};
-    const updated = wasEditing
-      ? reports.map(x=>x.id===r.id?r:x)
-      : [...reports,r];
-    setReports(updated);
+    const ok = await saveReport(r, esEdicion);
+    if(!ok){
+      alert("⚠️ No se pudo guardar el informe en la base de datos (sin conexión o sin permiso). No se envió ningún correo. Tus datos siguen en el formulario: revisa la conexión e intenta de nuevo.");
+      return false;
+    }
+    setReports(prev=>prev.some(x=>x.id===r.id) ? prev.map(x=>x.id===r.id?r:x) : [...prev,r]);
     const dest = destinatarios[r.project]||[];
-    const [ok, driveOk] = await Promise.all([
-      saveReport(r, wasEditing),
-      motivo ? enviarADrive(r, dest, motivo) : Promise.resolve(true)
-    ]);
-    setSuccess({report:r, dest, saveError: !ok, driveOk, wasEditing, motivo});
+    const driveOk = motivo ? await enviarADrive(r, dest, motivo) : true;
+    setSuccess({report:r, dest, saveError:false, driveOk, wasEditing:esEdicion, motivo});
     setEditingReport(null);
     setTimeout(()=>{ setSuccess(null); setTab("informes"); },6000);
+    return true;
   };
 
   const saveDest=async(project,emails)=>{
@@ -190,12 +200,13 @@ export default function App(){
   const cancelEdit=()=>setEditingReport(null);
 
   const confirmDelete=async()=>{
-    if(!puedeGestionar(deletingReport,usuario)){ setDeletingReport(null); return; }
-    const updated = reports.filter(r=>r.id!==deletingReport.id);
-    setReports(updated);
-    await deleteReport(deletingReport.id);
-    if(selected?.id===deletingReport.id) setSelected(null);
+    const borrar=deletingReport;
+    if(!puedeGestionar(borrar,usuario)){ setDeletingReport(null); return; }
+    const ok = await deleteReport(borrar.id);
     setDeletingReport(null);
+    if(!ok){ alert("⚠️ No se pudo eliminar el informe (sin conexión o sin permiso). No se borró nada."); return; }
+    setReports(prev=>prev.filter(r=>r.id!==borrar.id));
+    if(selected?.id===borrar.id) setSelected(null);
   };
 
   // Cajas menores: al entrar un Directivo se manda la lista de ingenieros a
@@ -242,7 +253,7 @@ export default function App(){
   const irATab=(id)=>{setTab(id);setSelected(null);if(id!=="nuevo")setEditingReport(null);setVistaMenu(false);window.scrollTo(0,0);};
   const salir=async()=>{await supabase.auth.signOut();setUsuario(null);};
   const secciones=armarSecciones(tabs);
-  // Puede no estar en ninguna: al volver a abrir la app un Ingeniero entra al Dashboard, que no está en su menú.
+  // Puede no estar en ninguna (p. ej. una pestaña que no es de su rol).
   const seccionDelTab=secciones.find(s=>s.tabs.some(t=>t.id===tab));
   const seccionActiva=seccionDelTab||secciones[0];
   const seccionMenu=secciones.find(s=>s.id===seccionSel)||seccionActiva;
@@ -329,7 +340,7 @@ export default function App(){
         )}
         {tab==="dashboard"&&usuario.rol==="Directivo"&&<ResumenAyer reports={reports} proyectosVisibles={proyectosVisibles} usuario={usuario} autoLeer={recienEntro}/>}
         {tab==="dashboard"&&usuario.rol==="Directivo"&&!usuario.proyectoAsignado&&<ResumenObrasExternas onAbrir={()=>setTab("obras")}/>}
-        {tab==="dashboard"&&<Dashboard reports={reports} presupuestos={presupuestos} usuario={usuario} cuentas={cuentasCobro}/>}
+        {tab==="dashboard"&&usuario.rol==="Directivo"&&<Dashboard reports={reports} presupuestos={presupuestos} usuario={usuario} cuentas={cuentasCobro}/>}
       {tab==="informes"&&(
         <div>
           {loadError&&(

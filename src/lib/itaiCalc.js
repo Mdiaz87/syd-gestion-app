@@ -11,7 +11,9 @@ export const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n
 export function calcHoras(a, b) {
   if (!a || !b) return 0;
   const [h1, m1] = a.split(":").map(Number), [h2, m2] = b.split(":").map(Number);
-  return Math.max(0, ((h2 * 60 + m2) - (h1 * 60 + m1)) / 60);
+  let min = (h2 * 60 + m2) - (h1 * 60 + m1);
+  if (min < 0) min += 24 * 60; // turno de noche: termina al día siguiente (ej. 18:00 a 02:00 = 8 h)
+  return min / 60;
 }
 
 // Filtro de periodo: "YYYY-MM" (mes) o { desde, hasta } (fechas YYYY-MM-DD).
@@ -21,13 +23,20 @@ export function enPeriodo(fecha, periodo) {
   return fecha >= periodo.desde && fecha <= periodo.hasta;
 }
 
-// Periodo del arqueo del carro: semanal (domingo a hoy), quincenal (1–15 del mes) o mensual.
-export function periodoArqueo(tipo, mes, hoy) {
+// Periodo del arqueo del carro: semanal (domingo a hoy), quincenal (1–15 o
+// 16–fin de mes; por defecto la quincena en la que va hoy) o mensual.
+export function periodoArqueo(tipo, mes, hoy, mitad) {
   if (tipo === "semanal") {
     const d = new Date(hoy + "T12:00:00"); d.setDate(d.getDate() - d.getDay());
     return { desde: d.toISOString().slice(0, 10), hasta: hoy };
   }
-  if (tipo === "quincenal") return { desde: `${mes}-01`, hasta: `${mes}-15` };
+  if (tipo === "quincenal") {
+    const m = mitad || (hoy.slice(0, 7) === mes && Number(hoy.slice(8, 10)) > 15 ? 2 : 1);
+    if (m === 1) return { desde: `${mes}-01`, hasta: `${mes}-15` };
+    const [y, mm] = mes.split("-").map(Number);
+    const ultimo = new Date(Date.UTC(y, mm, 0)).getUTCDate();
+    return { desde: `${mes}-16`, hasta: `${mes}-${String(ultimo).padStart(2, "0")}` };
+  }
   return mes;
 }
 

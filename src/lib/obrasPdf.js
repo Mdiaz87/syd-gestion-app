@@ -2,13 +2,16 @@
 // informe para el cliente. Se generan en el navegador y se descargan; quien
 // los envía al cliente es la persona (correo o WhatsApp), después de revisarlos.
 
+import { fechaCO, hoyCO, preciosParaCobro } from "./obrasCalc.js";
+
 const LOGO = `<svg width="190" height="41" viewBox="0 0 300 64" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M 9.48 19.00 A 26 26 0 0 1 54.52 19.00" stroke="#2445a0" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M 54.52 19.00 A 26 26 0 0 1 32.00 58.00" stroke="#f5c400" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M 32.00 58.00 A 26 26 0 0 1 9.48 19.00" stroke="#4bb86a" stroke-width="7" stroke-linecap="round" fill="none"/><text x="72" y="38" font-family="Arial Black,Helvetica Neue,Arial,sans-serif" font-weight="900" font-size="30" fill="#2d3142" letter-spacing="-0.5">SYD</text><text x="72" y="58" font-family="Arial Black,Helvetica Neue,Arial,sans-serif" font-weight="700" font-size="18" fill="#2d3142" letter-spacing="1.5">INVERSIONES</text></svg>`;
 export const EMPRESA = { nombre: "SYD Inversiones S.A.S.", ciudad: "Barranquilla, Colombia" };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 export const pesos = (v) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Math.round(+v || 0));
 const cant = (v) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(+v || 0);
-const fechaLarga = (d) => new Date(`${(d || new Date().toISOString()).slice(0, 10)}T00:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
+// Fecha en hora de Colombia: un timestamp de las 8 p. m. del 30-nov no sale como 1-dic.
+const fechaLarga = (d) => new Date(`${fechaCO(d) || hoyCO()}T12:00:00Z`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 const marco = (titulo, subtitulo, cuerpo) => `
 <div style="font-family:Arial,Helvetica,sans-serif;color:#1a2540;background:#fff;padding:34px 38px;font-size:12px;line-height:1.45">
@@ -68,12 +71,13 @@ export function htmlCotizacion(cot, cliente, tot) {
 }
 
 // ── ACTA DE COBRO ─────────────────────────────────────────────────────────────
-export function htmlActa(obra, cliente, items, acta, previas) {
+export function htmlActa(obra, cliente, items, acta, previas, compras = []) {
   const pu = Object.fromEntries(items.map((i) => [i.id, i]));
-  const prevCant = {}; previas.forEach((a) => (a.items || []).forEach((x) => { prevCant[x.item_id] = (prevCant[x.item_id] || 0) + (+x.cantidad || 0); }));
+  const precio = preciosParaCobro(items, compras);
+  const prevCant = {}; previas.filter((a) => a.estado !== "borrador").forEach((a) => (a.items || []).forEach((x) => { prevCant[x.item_id] = (prevCant[x.item_id] || 0) + (+x.cantidad || 0); }));
   const filas = (acta.items || []).filter((x) => +x.cantidad).map((x, i) => {
     const it = pu[x.item_id] || {};
-    return `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(it.descripcion)}</td><td style="${td};text-align:center">${esc(it.unidad)}</td><td style="${td};text-align:right">${cant(it.cantidad)}</td><td style="${td};text-align:right">${cant(prevCant[x.item_id] || 0)}</td><td style="${td};text-align:right;font-weight:700">${cant(x.cantidad)}</td><td style="${td};text-align:right">${pesos(it.precio_unitario)}</td><td style="${td};text-align:right">${pesos(x.cantidad * it.precio_unitario)}</td></tr>`;
+    return `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(it.descripcion)}</td><td style="${td};text-align:center">${esc(it.unidad)}</td><td style="${td};text-align:right">${cant(it.cantidad)}</td><td style="${td};text-align:right">${cant(prevCant[x.item_id] || 0)}</td><td style="${td};text-align:right;font-weight:700">${cant(x.cantidad)}</td><td style="${td};text-align:right">${pesos(precio[x.item_id] ?? it.precio_unitario)}</td><td style="${td};text-align:right">${pesos(x.cantidad * (precio[x.item_id] ?? it.precio_unitario))}</td></tr>`;
   }).join("");
   const aiu = obra.forma_precio === "aiu";
   const t = acta;

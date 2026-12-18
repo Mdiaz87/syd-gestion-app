@@ -81,6 +81,8 @@ Deno.serve(async (req) => {
     const ahora = new Date().toISOString();
 
     if (decision === "pagado") {
+      // Auditoría 17-dic: solo se marca pagada una cuenta aprobada.
+      if (cuenta.estado !== "aprobado_total") return new Response(JSON.stringify({ ok: false, error: `La cuenta ${cuentaId} está "${cuenta.estado}", no aprobada; no se marca como pagada.` }), { status: 409 });
       // Comprobantes que Tesorería subió en Gestión (pedido de Kelly, 11-dic):
       // llegan con el aviso, o en un aviso repetido cuando se suben después de
       // registrar el pago. Se agregan sin repetir los que ya están (por url).

@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { C, INP, BTN_SM } from "../../lib/constants.js";
 import { pesos } from "../../lib/obrasPdf.js";
+import { hoyCO } from "../../lib/obrasCalc.js";
 
 // Piezas de interfaz compartidas por las pantallas de Obras externas.
 
-export const hoyCol = () => new Date(Date.now() - 5 * 3600_000).toISOString().slice(0, 10);
+export const hoyCol = () => hoyCO();
 export const n = (v) => (v === "" || v == null ? 0 : +v || 0);
 export const $ = (v) => pesos(v);
 export const pct = (v) => `${(+v || 0).toFixed(1)}%`;

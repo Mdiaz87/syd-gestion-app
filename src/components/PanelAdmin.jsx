@@ -30,6 +30,7 @@ export function PanelAdmin({usuarios, onUsuariosChange, usuario}){
     const extra={ingeniero_coordinador:editRol==="Ingeniero"&&editIngCoord,proyectos_a_cargo:editRol==="Directivo"||!editACargo.length?null:editACargo};
     const ok=await editarUsuario(u.id,editNombre,editRol,extra);
     if(ok) onUsuariosChange(usuarios.map(x=>x.id===u.id?{...x,nombre:editNombre,rol:editRol,...extra}:x));
+    else alert("⚠️ No se pudieron guardar los cambios de la persona (sin conexión o sin permiso).");
     if(correo!==(correos[u.id]||"")){
       const okCorreo=await guardarContactoNotificacion(u.id,correo);
       if(okCorreo) setCorreos(c=>{const n={...c}; if(correo) n[u.id]=correo; else delete n[u.id]; return n;});
@@ -46,6 +47,7 @@ export function PanelAdmin({usuarios, onUsuariosChange, usuario}){
   const toggleActivo=async u=>{
     const ok=await setUsuarioActivo(u.id,!u.activo);
     if(ok) onUsuariosChange(usuarios.map(x=>x.id===u.id?{...x,activo:!u.activo}:x));
+    else alert(`⚠️ No se pudo ${u.activo?"desactivar":"activar"} a ${u.nombre} (sin conexión o sin permiso).`);
   };
   const resetPin=async u=>{
     setReseteando(u.id);
@@ -57,10 +59,13 @@ export function PanelAdmin({usuarios, onUsuariosChange, usuario}){
   const addUser=async()=>{
     if(!addNombre.trim()) return;
     const creado=await crearUsuario(addNombre.trim(),addRol);
-    if(creado){
-      onUsuariosChange([...usuarios,{id:creado.id,nombre:creado.nombre,rol:creado.rol,activo:true}]);
-      setNuevoPin({nombre:creado.nombre,pin:creado.pin});
+    if(!creado){
+      // Se deja el formulario abierto con lo escrito para reintentar.
+      alert("⚠️ No se pudo crear la persona (sin conexión o sin permiso). Intenta de nuevo.");
+      return;
     }
+    onUsuariosChange([...usuarios,{id:creado.id,nombre:creado.nombre,rol:creado.rol,activo:true}]);
+    setNuevoPin({nombre:creado.nombre,pin:creado.pin});
     setShowAdd(false); setAddNombre(""); setAddRol("Coordinador");
   };
 

@@ -3,6 +3,32 @@
 const n = (v) => (v === "" || v == null ? 0 : +v || 0);
 const r0 = (v) => Math.round(v);
 
+// ── FECHAS EN HORA DE COLOMBIA ────────────────────────────────────────────────
+// Colombia es UTC−5 todo el año (sin horario de verano). Un timestamp guardado
+// en UTC después de las 7 p. m. ya es el día siguiente en UTC: para mostrarlo o
+// agruparlo hay que pasarlo a la fecha de Bogotá.
+const OFFSET_CO = 5 * 3600_000;
+export const hoyCO = (ahora = Date.now()) => new Date(+ahora - OFFSET_CO).toISOString().slice(0, 10);
+// "AAAA-MM-DD" se deja igual; un timestamp (con hora) se pasa a la fecha de Bogotá.
+export function fechaCO(v) {
+  if (v == null || v === "") return null;
+  const s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? hoyCO(t) : s.slice(0, 10);
+}
+// Suma días o meses a una fecha "AAAA-MM-DD" (en UTC, sin depender de la zona del navegador).
+export const addDias = (iso, d) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
+// Meses conservando el día de la fecha original; si el mes no tiene ese día,
+// queda en su último día (31-ene → 28-feb → 31-mar → 30-abr).
+export function addMeses(iso, m) {
+  const [y, mo, d] = String(iso).slice(0, 10).split("-").map(Number);
+  const x = new Date(Date.UTC(y, mo - 1 + m, 1));
+  const ultimo = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate();
+  x.setUTCDate(Math.min(d, ultimo));
+  return x.toISOString().slice(0, 10);
+}
+
 // ── COTIZACIÓN ────────────────────────────────────────────────────────────────
 // Costo directo por unidad según la modalidad: solo mano de obra o todo costo.
 export const costoUnitario = (item, modalidad) =>
@@ -70,10 +96,12 @@ export function ejecutadoPorItem(diarios) {
   diarios.forEach((d) => (d.actividades || []).forEach((a) => { if (a.item_id) e[a.item_id] = (e[a.item_id] || 0) + n(a.cantidad); }));
   return e;
 }
-// Cantidad cobrada por ítem en actas (sin contar la que se está editando).
-export function cobradoPorItem(actas, excluirId = null) {
+// Cantidad cobrada por ítem en actas (sin contar la que se está editando ni
+// las que siguen en borrador: esas todavía no se le han cobrado al cliente).
+// (incluirBorradores sirve para proponer la siguiente acta sin repetir lo que ya está en otro borrador).
+export function cobradoPorItem(actas, excluirId = null, incluirBorradores = false) {
   const c = {};
-  actas.filter((a) => a.id !== excluirId).forEach((a) => (a.items || []).forEach((x) => { if (x.item_id) c[x.item_id] = (c[x.item_id] || 0) + n(x.cantidad); }));
+  actas.filter((a) => a.id !== excluirId && (incluirBorradores || a.estado !== "borrador")).forEach((a) => (a.items || []).forEach((x) => { if (x.item_id) c[x.item_id] = (c[x.item_id] || 0) + n(x.cantidad); }));
   return c;
 }
 
@@ -110,12 +138,15 @@ export function avanceObra(items, diarios, hoy) {
 // Acta de cobro: lo ejecutado en el corte × precio, con AIU/IVA, menos la
 // amortización del anticipo (proporcional, sin pasarse de lo recibido) y la
 // retención de garantía.
-export function calcularActa(obra, items, cantidades, actasPrevias) {
-  const pu = Object.fromEntries(items.map((it) => [it.id, n(it.precio_unitario)]));
+// Se cobra al precio que el cliente aprobó en sus órdenes de compra (copia del
+// precio en cada línea de la OC); si la actividad no tiene OC aprobada, al del
+// presupuesto. Las actas previas en borrador no cuentan como amortizadas.
+export function calcularActa(obra, items, cantidades, actasPrevias, compras = []) {
+  const pu = preciosParaCobro(items, compras);
   const base = cantidades.reduce((s, x) => s + n(x.cantidad) * (pu[x.item_id] || 0), 0);
   const t = totalesSobreBase(base, obra);
   const anticipo = obra.anticipo_recibido_at ? valorAnticipo(obra, items) : 0;
-  const yaAmortizado = actasPrevias.reduce((s, a) => s + n(a.amortizacion), 0);
+  const yaAmortizado = actasPrevias.filter((a) => a.estado !== "borrador").reduce((s, a) => s + n(a.amortizacion), 0);
   const amortizacion = Math.max(0, Math.min(r0(t.total * n(obra.anticipo_pct) / 100), anticipo - yaAmortizado));
   const retencion = r0(t.total * n(obra.retencion_pct) / 100);
   return { ...t, amortizacion, retencion, neto: t.total - amortizacion - retencion };
@@ -149,7 +180,7 @@ export function finanzasObra(obra, items, gastos, actas) {
 }
 
 // ── ALERTAS ───────────────────────────────────────────────────────────────────
-const sumarDias = (iso, d) => { const x = new Date(`${iso}T00:00:00`); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
+const sumarDias = addDias;
 const mesAnterior = (hoy) => { const [y, m] = hoy.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 
 // ── ÓRDENES DE COMPRA DEL CLIENTE ─────────────────────────────────────────────
@@ -161,6 +192,23 @@ export function autorizadoPorItem(compras = []) {
   return a;
 }
 export const tieneOC = (compras = []) => compras.some((o) => o.estado === "aprobada");
+
+// Precio unitario aprobado por el cliente por actividad (promedio ponderado por
+// cantidad si quedó en varias OC aprobadas con precios distintos).
+export function precioAprobadoPorItem(compras = []) {
+  const acum = {};
+  compras.filter((o) => o.estado === "aprobada").forEach((o) => (o.items || []).forEach((x) => {
+    if (!x.item_id || x.precio_unitario == null) return;
+    const a = (acum[x.item_id] = acum[x.item_id] || { c: 0, v: 0, ultimo: n(x.precio_unitario) });
+    a.c += n(x.cantidad); a.v += n(x.cantidad) * n(x.precio_unitario); a.ultimo = n(x.precio_unitario);
+  }));
+  return Object.fromEntries(Object.entries(acum).map(([id, a]) => [id, a.c ? a.v / a.c : a.ultimo]));
+}
+// Precio con el que se cobra cada actividad: el de la OC aprobada o, si no tiene, el del presupuesto.
+export function preciosParaCobro(items, compras = []) {
+  const ap = precioAprobadoPorItem(compras);
+  return Object.fromEntries(items.map((it) => [it.id, ap[it.id] ?? n(it.precio_unitario)]));
+}
 
 // Lo que falta por cubrir con OC (cantidad del presupuesto menos lo que ya
 // está en OC aprobadas o en trámite), para proponer la siguiente OC.
@@ -221,18 +269,28 @@ export function alertasObra(obra, ctx, hoy) {
 }
 
 // ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
-// Número en formato colombiano o con símbolo: "$ 12.500", "12500,5", "12,500.50".
+// Número en formato colombiano, de EE. UU./Excel o con símbolo:
+// "$ 12.500", "1.250.000", "1.250.000,50", "1,250,000", "1,250,000.50",
+// "12,500", "2,5", "2.5". Si hay punto y coma, el último es el decimal. Si hay
+// un solo tipo de separador repetido, son miles. Un solo separador seguido de
+// exactamente 3 dígitos (y sin un 0 solo adelante) también es de miles.
 export function aNumero(txt) {
   let s = String(txt ?? "").replace(/[^\d.,-]/g, "");
-  if (!s) return null;
+  if (!/\d/.test(s)) return null;
+  const neg = s.startsWith("-");
+  s = s.replace(/-/g, "");
   const ultPunto = s.lastIndexOf("."), ultComa = s.lastIndexOf(",");
-  if (ultComa > ultPunto) s = s.replace(/\./g, "").replace(",", ".");          // 12.500,50
-  else if (ultPunto > ultComa && ultComa >= 0) s = s.replace(/,/g, "");         // 12,500.50
-  else if (ultPunto >= 0 && /^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ""); // 12.500
-  else if (ultComa >= 0 && /^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, "");    // 12,500
-  else s = s.replace(",", ".");
+  if (ultPunto >= 0 && ultComa >= 0) {
+    const dec = ultComa > ultPunto ? "," : ".";
+    s = s.split(dec === "," ? "." : ",").join("").replace(dec, ".");
+  } else if (ultPunto >= 0 || ultComa >= 0) {
+    const partes = s.split(ultPunto >= 0 ? "." : ",");
+    if (partes.length > 2) s = partes.join("");                                         // 1.250.000 / 1,250,000
+    else if (partes[1].length === 3 && partes[0] !== "" && !/^0+$/.test(partes[0])) s = partes.join(""); // 12.500 / 12,500
+    else s = partes.join(".");                                                         // 2,5 / 2.5 / 0,500
+  }
   const v = parseFloat(s);
-  return Number.isFinite(v) ? v : null;
+  return Number.isFinite(v) ? (neg ? -v : v) : null;
 }
 
 // Filas pegadas desde Excel (separadas por tabulador o punto y coma):
@@ -279,8 +337,6 @@ export function proponerDesdeTexto(texto, catalogo) {
 //   - según plan: si se pone al día y sigue el plan.
 //   - a su ritmo: si sigue pagando una cuota por mes sin ponerse al día.
 // La alerta sale 30 días antes de la fecha "a su ritmo".
-const addDias = (iso, d) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
-const addMeses = (iso, m) => { const x = new Date(`${iso}T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + m); return x.toISOString().slice(0, 10); };
 
 export function estadoCasa(casa, pagos = [], hoy) {
   const plan = [...(casa.plan || [])].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
@@ -340,8 +396,7 @@ export function planConEstado(plan = [], pagadoCasa = 0, hoy) {
 export function generarCuotas({ cantidad, valor, desde, concepto = "Cuota", total = null, numeroInicial = 1 }) {
   const out = [];
   for (let i = 0; i < cantidad; i++) {
-    const d = new Date(`${desde}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + i);
-    out.push({ n: numeroInicial + i, concepto: `${concepto} ${numeroInicial + i}`, fecha: d.toISOString().slice(0, 10), valor: r0(valor) });
+    out.push({ n: numeroInicial + i, concepto: `${concepto} ${numeroInicial + i}`, fecha: addMeses(desde, i), valor: r0(valor) });
   }
   if (total != null && out.length) out[out.length - 1].valor = r0(total - r0(valor) * (cantidad - 1));
   return out;

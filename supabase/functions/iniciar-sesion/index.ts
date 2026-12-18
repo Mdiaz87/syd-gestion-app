@@ -11,27 +11,21 @@ import { passwordV1, passwordV2, pinValido, corsHeaders, json } from "../_shared
 // - Migración: si la contraseña está aún en el formato viejo (v1), se
 //   cambia a v2 en ese mismo login.
 const MAX_FALLOS_PERSONA = 5;
-const MAX_FALLOS_IP = 20;
-const VENTANA_MIN = 15;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const { profileId, pin } = await req.json();
-    if (typeof profileId !== "string" || !pinValido(pin)) return json({ ok: false, error: "Datos inválidos" }, 400);
+    if (typeof profileId !== "string" || !/^[0-9a-f-]{36}$/i.test(profileId) || !pinValido(pin)) return json({ ok: false, error: "Datos inválidos" }, 400);
 
     const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || null;
-    const desde = new Date(Date.now() - VENTANA_MIN * 60_000).toISOString();
 
-    const [{ data: fallosPersona }, { data: fallosIp }] = await Promise.all([
-      db.from("login_intentos").select("creado_at").eq("profile_id", profileId).gte("creado_at", desde).order("creado_at"),
-      ip ? db.from("login_intentos").select("creado_at").eq("ip", ip).gte("creado_at", desde).order("creado_at") : Promise.resolve({ data: [] }),
-    ]);
-    const bloqueoDesde = (fallos: { creado_at: string }[] | null, max: number) =>
-      (fallos?.length || 0) >= max ? Math.max(1, Math.ceil((new Date(fallos![0].creado_at).getTime() + VENTANA_MIN * 60_000 - Date.now()) / 1000)) : 0;
-    const segundos = Math.max(bloqueoDesde(fallosPersona, MAX_FALLOS_PERSONA), bloqueoDesde(fallosIp, MAX_FALLOS_IP));
-    if (segundos) return json({ ok: false, bloqueado: true, segundosRestantes: segundos });
+    // Auditoría 17-dic: el intento se reserva ANTES de revisar el PIN, con
+    // candado en la base (peticiones en paralelo ya no se saltan el límite).
+    const { data: reserva, error: eRes } = await db.rpc("login_reservar_intento", { p_profile: profileId, p_ip: ip });
+    if (eRes || !reserva) return json({ ok: false, error: "No se pudo verificar" }, 500);
+    if (reserva.segundos > 0) return json({ ok: false, bloqueado: true, segundosRestantes: reserva.segundos });
 
     const { data: perfil } = await db.from("profiles").select("id, email, legacy_id, activo").eq("id", profileId).maybeSingle();
     const key = perfil ? (perfil.legacy_id || perfil.id) : "";
@@ -41,18 +35,24 @@ Deno.serve(async (req) => {
       const { data: okV2 } = await db.rpc("verificar_password", { p_user_id: perfil.id, p_password: v2 });
       valido = !!okV2;
       if (!valido) {
-        const { data: okV1 } = await db.rpc("verificar_password", { p_user_id: perfil.id, p_password: passwordV1(key, pin) });
-        if (okV1) {
+        // Contraseña guardada aparte (la de Auth se cambió por una aleatoria
+        // para que no se pueda adivinar directo): se acepta v2 o el formato viejo.
+        const [{ data: legV2 }, { data: legV1 }, { data: okV1 }] = await Promise.all([
+          db.rpc("verificar_password_legado", { p_user_id: perfil.id, p_password: v2 }),
+          db.rpc("verificar_password_legado", { p_user_id: perfil.id, p_password: passwordV1(key, pin) }),
+          db.rpc("verificar_password", { p_user_id: perfil.id, p_password: passwordV1(key, pin) }),
+        ]);
+        if (legV2 || legV1 || okV1) {
           const { error } = await db.auth.admin.updateUserById(perfil.id, { password: v2 });
-          if (error) console.error("No se pudo migrar la contraseña a v2:", error.message);
+          if (error) console.error("No se pudo dejar la contraseña nueva:", error.message);
+          else await db.rpc("borrar_password_legado", { p_user_id: perfil.id });
           valido = true;
         }
       }
     }
 
     if (!valido) {
-      await db.from("login_intentos").insert({ profile_id: profileId, ip });
-      const restantes = Math.max(0, MAX_FALLOS_PERSONA - (fallosPersona?.length || 0) - 1);
+      const restantes = Math.max(0, MAX_FALLOS_PERSONA - (reserva.fallos || 0) - 1);
       return json({ ok: false, intentosRestantes: restantes });
     }
 

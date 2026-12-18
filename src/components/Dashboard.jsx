@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { ComposedChart, Area, Line, XAxis, YAxis, Tooltip as RcTooltip, Legend, ResponsiveContainer, CartesianGrid } from "recharts";
 import { C, SEM_COLOR, PROJECTS, PROYECTOS_SIN_OBRA, FRENTES_MASTER, FRENTES_POR_PROYECTO, ITEMS_PREOP, MESES } from "../lib/constants.js";
-import { fmt, semaforo } from "../lib/helpers.js";
+import { fmt, semaforo, acumuladoProyecto, ejecutadoPorPeriodo, periodoInforme, ultimoInformeIng } from "../lib/helpers.js";
 import { calcularRecordatorios, lunesDe, etiquetaSemana } from "../lib/recordatorios.js";
 import { loadObligacionesInformes, loadPlanesSemanales } from "../lib/api.js";
 import { ResumenPresupuestos } from "./ResumenPresupuestos.jsx";
@@ -52,15 +52,11 @@ export function Dashboard({reports,presupuestos,usuario,cuentas}){
     return acc;
   },[presupuestos]);
 
+  // Acumulado por proyecto: un informe de Ingeniero por periodo (sin sumar
+  // duplicados ni mensual + trimestral) — misma regla que el formulario.
   const cumByProject=useMemo(()=>{
     const acc={};
-    reports.filter(r=>r.role==="Ingeniero").forEach(r=>{
-      if(!acc[r.project]) acc[r.project]={};
-      (r.financiero||[]).forEach(f=>{
-        if(!acc[r.project][f.item]) acc[r.project][f.item]=0;
-        acc[r.project][f.item]+=(+f.ejecutado||0);
-      });
-    });
+    [...new Set(reports.filter(r=>r.role==="Ingeniero").map(r=>r.project))].forEach(p=>{ acc[p]=acumuladoProyecto(reports,p); });
     return acc;
   },[reports]);
 
@@ -82,7 +78,9 @@ export function Dashboard({reports,presupuestos,usuario,cuentas}){
   const ranking=useMemo(()=>{
     return proyectosVisibles.map(proj=>{
       const reps=byProj[proj];
-      const last=reps[reps.length-1];
+      // Indicadores de costo/eficiencia: del último informe de Ingeniero (el
+      // de coordinador no trae % de recursos y dejaba el semáforo en verde).
+      const last=ultimoInformeIng(reps,proj)||reps[reps.length-1];
       const cats=presByProject[proj]||[];
       const acum=cumByProject[proj]||{};
       const totalPres=cats.reduce((s,c)=>s+c.presupuesto,0);
@@ -96,18 +94,10 @@ export function Dashboard({reports,presupuestos,usuario,cuentas}){
     }).sort((a,b)=>b.avanceObra-a.avanceObra);
   },[byProj,presByProject,cumByProject]);
 
+  // Por periodo del informe (r.mes), no por la fecha en que se guardó.
   const mensualByProject=useMemo(()=>{
     const acc={};
-    reports.filter(r=>r.role==="Ingeniero"&&r.date).forEach(r=>{
-      const mes=r.date.substring(0,7);
-      if(!acc[r.project]) acc[r.project]={};
-      if(!acc[r.project][mes]) acc[r.project][mes]={};
-      (r.financiero||[]).forEach(f=>{
-        if(!f.item) return;
-        if(!acc[r.project][mes][f.item]) acc[r.project][mes][f.item]=0;
-        acc[r.project][mes][f.item]+=(+f.ejecutado||0);
-      });
-    });
+    [...new Set(reports.filter(r=>r.role==="Ingeniero").map(r=>r.project))].forEach(p=>{ acc[p]=ejecutadoPorPeriodo(reports,p); });
     return acc;
   },[reports]);
 
@@ -204,7 +194,7 @@ export function Dashboard({reports,presupuestos,usuario,cuentas}){
               <div style={{color:C.muted,fontSize:13}}>Sin reportes aún</div>
             </div>
           );
-          const last=reps[reps.length-1];
+          const last=ultimoInformeIng(reps,proj)||reps[reps.length-1];
           const st=semaforo(last.avanceObra,last.avanceRecursos,null,null,null,null);
           const efic=(last.avanceObra||0)-(last.avanceRecursos||0);
           const photos=[...(last.frentes||[]).flatMap(f=>f.photos||[]),...(last.days||[]).flatMap(d=>d.photos||[])].slice(0,2);
@@ -324,8 +314,8 @@ export function Dashboard({reports,presupuestos,usuario,cuentas}){
         const fmtMes=m=>{const [y,mo]=m.split("-");const n=["","Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"][+mo];return `${n}-${y.slice(2)}`;};
         const curvaS=(()=>{
           const byMes={};
-          reports.filter(r=>r.role==="Ingeniero"&&r.project===mesTabProj&&r.date).forEach(r=>{
-            const m=r.date.slice(0,7);
+          reports.filter(r=>r.role==="Ingeniero"&&r.project===mesTabProj&&periodoInforme(r)).forEach(r=>{
+            const m=periodoInforme(r);
             if(!byMes[m]) byMes[m]={real:[],plan:[]};
             byMes[m].real.push(+r.avanceObra||0);
             if(r.avancePlaneado!==null&&r.avancePlaneado!==undefined) byMes[m].plan.push(+r.avancePlaneado);
