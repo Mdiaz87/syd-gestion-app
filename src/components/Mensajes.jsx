@@ -33,6 +33,8 @@ export function NuevoMensaje({ api, referencia, onEnviado, onCancelar }) {
   const [texto, setTexto] = useState('');
   const [error, setError] = useState('');
   const [enviando, setEnviando] = useState(false);
+  // Guardia síncrona contra doble clic/Enter: el estado tarda un render (igual que en SYD Gestión, 21-dic).
+  const enviandoRef = useRef(false);
   useEffect(() => { api.directorio().then(setDir).catch(e => setError(e.message)); }, []);
 
   const q = buscar.trim().toLowerCase();
@@ -43,6 +45,8 @@ export function NuevoMensaje({ api, referencia, onEnviado, onCancelar }) {
   async function enviar() {
     if (!para) { setError('Escoge a quién va el mensaje.'); return; }
     if (!texto.trim()) { setError('Escribe el mensaje.'); return; }
+    if (enviandoRef.current) return;
+    enviandoRef.current = true;
     setEnviando(true); setError('');
     try {
       const id = await api.enviar({
@@ -51,7 +55,7 @@ export function NuevoMensaje({ api, referencia, onEnviado, onCancelar }) {
       });
       onEnviado?.(id);
     } catch (e) { setError(e.message); }
-    finally { setEnviando(false); }
+    finally { enviandoRef.current = false; setEnviando(false); }
   }
 
   return (
@@ -193,6 +197,7 @@ function Conversacion({ api, id, onIrARegistro, onCambio }) {
   const [enviando, setEnviando] = useState(false);
   const finRef = useRef(null);
   const ultimoId = useRef(null);
+  const enviandoRef = useRef(false);
   // Conversación abierta ahora: una respuesta de abrir() que llega tarde, de
   // otra conversación, se descarta (antes se cruzaban al cambiar rápido).
   const idActual = useRef(id);
@@ -219,11 +224,12 @@ function Conversacion({ api, id, onIrARegistro, onCambio }) {
   }, [c]);
 
   async function responder() {
-    if (!texto.trim()) return;
+    if (!texto.trim() || enviandoRef.current) return;
+    enviandoRef.current = true;
     setEnviando(true); setError('');
     try { await api.enviar({ conversacion_id: id, texto }); setTexto(''); await cargar(); }
     catch (e) { setError(e.message); }
-    finally { setEnviando(false); }
+    finally { enviandoRef.current = false; setEnviando(false); }
   }
 
   if (!c) return <Card><div style={{ color: error ? C.danger : C.muted, fontSize: 13 }}>{error || 'Cargando...'}</div></Card>;
