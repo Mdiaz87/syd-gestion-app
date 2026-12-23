@@ -21,6 +21,12 @@ export function LoginScreen({usuarios, loadFailed, onRetry, onLogin}){
   const [errorServidor,setErrorServidor]=useState(false);
   const [verificando,setVerificando]=useState(false);
   const [bloqueoSegs,setBloqueoSegs]=useState(0);
+  // PIN de 6 dígitos (23-dic): con el PIN viejo de 4, o uno puesto por otro,
+  // la persona crea aquí su código nuevo antes de entrar.
+  const [cambiando,setCambiando]=useState(null); // null | "corto" | "puesto"
+  const [nuevoPin,setNuevoPin]=useState("");
+  const [confirmaPin,setConfirmaPin]=useState("");
+  const [errorNuevo,setErrorNuevo]=useState("");
 
   useEffect(()=>{
     if(bloqueoSegs<=0) return;
@@ -28,17 +34,27 @@ export function LoginScreen({usuarios, loadFailed, onRetry, onLogin}){
     return ()=>clearInterval(t);
   },[bloqueoSegs>0]);
 
+  const pinListo = pin.length===4 || pin.length===6;
+  const nuevoListo = nuevoPin.length===6 && confirmaPin.length===6;
+  const reiniciar=()=>{ setError(false); setPin(""); setBloqueoSegs(0); setCambiando(null); setNuevoPin(""); setConfirmaPin(""); setErrorNuevo(""); };
+
   const check=async()=>{
     const profile=activos.find(u=>String(u.id)===selId);
     if(!profile) return;
+    if(cambiando){
+      if(nuevoPin.length!==6){ setErrorNuevo("El código nuevo debe tener 6 números."); return; }
+      if(nuevoPin!==confirmaPin){ setErrorNuevo("Los dos códigos nuevos no coinciden."); return; }
+    }
     setVerificando(true);
-    const u=await login(profile, pin);
+    const u=await login(profile, pin, cambiando?nuevoPin:undefined);
     setVerificando(false);
     setErrorServidor(false);
-    if(u?.bloqueado){ setBloqueoSegs(u.segundosRestantes); setPin(""); }
-    else if(u?.errorServidor){ setErrorServidor(true); setPin(""); }
+    if(u?.debeCambiarPin){ setCambiando(u.motivo||"corto"); setErrorNuevo(""); }
+    else if(u?.pinNuevoInvalido){ setErrorNuevo(u.pinNuevoInvalido); setNuevoPin(""); setConfirmaPin(""); }
+    else if(u?.bloqueado){ reiniciar(); setBloqueoSegs(u.segundosRestantes); }
+    else if(u?.errorServidor){ setErrorServidor(true); if(!cambiando) setPin(""); }
     else if(u){ onLogin(u); }
-    else{ setError(true); setPin(""); }
+    else{ reiniciar(); setError(true); }
   };
 
   const card = (
@@ -64,25 +80,49 @@ export function LoginScreen({usuarios, loadFailed, onRetry, onLogin}){
         <>
           <div style={{marginBottom:14}}>
             <label style={{color:C.muted,fontSize:12,display:"block",marginBottom:6}}>¿Quién eres?</label>
-            <select style={{...INP,fontSize:14}} value={selId} onChange={e=>{setSelId(e.target.value);setError(false);setPin("");setBloqueoSegs(0);}}>
+            <select style={{...INP,fontSize:14}} value={selId} onChange={e=>{setSelId(e.target.value);reiniciar();}}>
               {sorted.map(u=><option key={u.id} value={String(u.id)}>{label(u)}</option>)}
             </select>
           </div>
-          <div style={{marginBottom:error?8:20}}>
-            <label style={{color:C.muted,fontSize:12,display:"block",marginBottom:6}}>Código personal (4 dígitos)</label>
-            <input type="password" inputMode="numeric" maxLength={4} autoFocus disabled={bloqueoSegs>0}
-              style={{...INP,textAlign:"center",fontSize:22,letterSpacing:6,opacity:bloqueoSegs>0?0.6:1}}
-              placeholder="••••" value={pin}
-              onChange={e=>{setPin(e.target.value.replace(/[^0-9]/g,"").slice(0,4));setError(false);}}
-              onKeyDown={e=>e.key==="Enter"&&pin.length===4&&!verificando&&bloqueoSegs===0&&check()}/>
+          <div style={{marginBottom:error||cambiando?8:20}}>
+            <label style={{color:C.muted,fontSize:12,display:"block",marginBottom:6}}>Código personal (6 números)</label>
+            <input type="password" inputMode="numeric" maxLength={6} autoFocus disabled={bloqueoSegs>0||!!cambiando}
+              style={{...INP,textAlign:"center",fontSize:22,letterSpacing:6,opacity:bloqueoSegs>0||cambiando?0.6:1}}
+              placeholder="••••••" value={pin}
+              onChange={e=>{setPin(e.target.value.replace(/[^0-9]/g,"").slice(0,6));setError(false);}}
+              onKeyDown={e=>e.key==="Enter"&&pinListo&&!verificando&&bloqueoSegs===0&&check()}/>
           </div>
+          {cambiando&&(
+            <div style={{marginBottom:16}}>
+              <div style={{color:C.text,fontSize:13,margin:"8px 0 12px",lineHeight:1.45}}>
+                {cambiando==="puesto"
+                  ? "Este código te lo dio otra persona. Para entrar, crea tu propio código de 6 números."
+                  : "Ahora el código es de 6 números. Para entrar, crea tu código nuevo."}
+                {" "}Que no sea fácil (como 123456 o 111111).
+              </div>
+              <label style={{color:C.muted,fontSize:12,display:"block",marginBottom:6}}>Código nuevo (6 números)</label>
+              <input type="password" inputMode="numeric" maxLength={6} autoFocus
+                style={{...INP,textAlign:"center",fontSize:22,letterSpacing:6,marginBottom:10}}
+                placeholder="••••••" value={nuevoPin}
+                onChange={e=>{setNuevoPin(e.target.value.replace(/[^0-9]/g,"").slice(0,6));setErrorNuevo("");}}/>
+              <label style={{color:C.muted,fontSize:12,display:"block",marginBottom:6}}>Repite el código nuevo</label>
+              <input type="password" inputMode="numeric" maxLength={6}
+                style={{...INP,textAlign:"center",fontSize:22,letterSpacing:6}}
+                placeholder="••••••" value={confirmaPin}
+                onChange={e=>{setConfirmaPin(e.target.value.replace(/[^0-9]/g,"").slice(0,6));setErrorNuevo("");}}
+                onKeyDown={e=>e.key==="Enter"&&nuevoListo&&!verificando&&check()}/>
+              {errorNuevo&&<div style={{color:C.danger,fontSize:13,textAlign:"center",marginTop:10}}>{errorNuevo}</div>}
+              <button onClick={reiniciar} style={{background:"none",border:"none",color:C.muted,fontSize:12,cursor:"pointer",marginTop:8,padding:0}}>Cancelar</button>
+            </div>
+          )}
           {error&&<div style={{color:C.danger,fontSize:13,textAlign:"center",marginBottom:16}}>Código incorrecto. Intenta de nuevo.</div>}
           {errorServidor&&<div style={{color:C.danger,fontSize:13,textAlign:"center",marginBottom:16}}>No se pudo verificar el código en este momento (problema del servidor, no de tu código). Intenta de nuevo en un minuto.</div>}
           {bloqueoSegs>0&&<div style={{color:C.danger,fontSize:13,textAlign:"center",marginBottom:16}}>🔒 Demasiados intentos fallidos. Intenta de nuevo en {formatoEspera(bloqueoSegs)}.</div>}
-          <button onClick={check} disabled={pin.length!==4||verificando||bloqueoSegs>0}
-            style={{background:pin.length===4&&!verificando&&bloqueoSegs===0?C.blue:C.border,color:"#fff",fontWeight:700,border:"none",borderRadius:12,padding:13,fontSize:15,cursor:pin.length===4&&!verificando&&bloqueoSegs===0?"pointer":"not-allowed",width:"100%",boxShadow:pin.length===4&&!verificando&&bloqueoSegs===0?"0 1px 2px rgba(0,0,0,0.18)":"none"}}>
-            {verificando?"Verificando...":bloqueoSegs>0?"Bloqueado temporalmente":"Entrar"}
-          </button>
+          {(()=>{ const listo = cambiando ? nuevoListo&&!verificando : pinListo&&!verificando&&bloqueoSegs===0; return (
+          <button onClick={check} disabled={!listo}
+            style={{background:listo?C.blue:C.border,color:"#fff",fontWeight:700,border:"none",borderRadius:12,padding:13,fontSize:15,cursor:listo?"pointer":"not-allowed",width:"100%",boxShadow:listo?"0 1px 2px rgba(0,0,0,0.18)":"none"}}>
+            {verificando?"Verificando...":bloqueoSegs>0?"Bloqueado temporalmente":cambiando?"Guardar código nuevo y entrar":"Entrar"}
+          </button> ); })()}
         </>
       )}
     </div>

@@ -33,6 +33,8 @@ Deno.serve(async (req) => {
       await db.auth.admin.deleteUser(creado.user.id);
       return json({ ok: false, error: errPerfil.message }, 500);
     }
+    // PIN puesto por el sistema: la persona crea el suyo de 6 dígitos al entrar.
+    await db.from("pin_cambio_pendiente").upsert({ profile_id: creado.user.id, motivo: "nuevo" });
     return json({ ok: true, id: creado.user.id, nombre: nombre.trim(), rol, pin });
   } catch (e) {
     return json({ ok: false, error: String(e) }, 500);

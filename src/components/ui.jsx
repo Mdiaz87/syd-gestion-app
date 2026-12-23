@@ -94,13 +94,13 @@ export function CambiarPinModal({onClose}){
   const [error,setError]=useState("");
   const [ok,setOk]=useState(false);
   const guardar=async()=>{
-    if(pin.length!==4){ setError("El código debe tener 4 dígitos."); return; }
+    if(pin.length!==6){ setError("El código debe tener 6 números."); return; }
     if(pin!==pin2){ setError("Los dos códigos no coinciden."); return; }
     setError(""); setGuardando(true);
     const exito=await cambiarMiPin(pin);
     setGuardando(false);
-    if(exito) setOk(true);
-    else setError("No se pudo cambiar el código. Intenta de nuevo.");
+    if(exito===true) setOk(true);
+    else setError(typeof exito==="string"?exito:"No se pudo cambiar el código. Intenta de nuevo.");
   };
   return (
     <div style={{position:"fixed",inset:0,background:"#0008",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1100,padding:20}}>
@@ -114,19 +114,19 @@ export function CambiarPinModal({onClose}){
         ):(
           <>
             <h3 style={{color:C.blue,margin:"0 0 8px",fontWeight:600,letterSpacing:"-0.1px"}}>🔑 Cambiar mi código</h3>
-            <p style={{color:C.muted,fontSize:13,marginBottom:16}}>Elegí un código nuevo de 4 dígitos.</p>
+            <p style={{color:C.muted,fontSize:13,marginBottom:16}}>Elegí un código nuevo de 6 números (que no sea fácil, como 123456 o 111111).</p>
             <div style={{marginBottom:10}}>
               <label style={{color:C.muted,fontSize:12}}>Código nuevo</label>
-              <input type="password" inputMode="numeric" maxLength={4} style={{...INP,textAlign:"center",fontSize:20,letterSpacing:6}} value={pin} onChange={e=>{setPin(e.target.value.replace(/[^0-9]/g,"").slice(0,4));setError("");}}/>
+              <input type="password" inputMode="numeric" maxLength={6} style={{...INP,textAlign:"center",fontSize:20,letterSpacing:6}} value={pin} onChange={e=>{setPin(e.target.value.replace(/[^0-9]/g,"").slice(0,6));setError("");}}/>
             </div>
             <div style={{marginBottom:14}}>
               <label style={{color:C.muted,fontSize:12}}>Repetí el código nuevo</label>
-              <input type="password" inputMode="numeric" maxLength={4} style={{...INP,textAlign:"center",fontSize:20,letterSpacing:6}} value={pin2} onChange={e=>{setPin2(e.target.value.replace(/[^0-9]/g,"").slice(0,4));setError("");}}/>
+              <input type="password" inputMode="numeric" maxLength={6} style={{...INP,textAlign:"center",fontSize:20,letterSpacing:6}} value={pin2} onChange={e=>{setPin2(e.target.value.replace(/[^0-9]/g,"").slice(0,6));setError("");}}/>
             </div>
             {error&&<div style={{color:C.danger,fontSize:13,marginBottom:12}}>{error}</div>}
             <div style={{display:"flex",gap:10}}>
               <button onClick={onClose} style={{...BTN_SM,flex:1,padding:10}}>Cancelar</button>
-              <button onClick={guardar} disabled={guardando||pin.length!==4||pin2.length!==4}
+              <button onClick={guardar} disabled={guardando||pin.length!==6||pin2.length!==6}
                 style={{background:guardando?C.border:C.blue,color:"#fff",border:"none",borderRadius:12,padding:10,flex:1,cursor:guardando?"default":"pointer",fontWeight:600,boxShadow:guardando?"none":"0 1px 2px rgba(0,0,0,0.18)"}}>
                 {guardando?"Guardando...":"Guardar"}
               </button>

@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { passwordV1, passwordV2, pinValido, corsHeaders, json } from "../_shared/pin.ts";
+import { passwordV1, passwordV2, pinValido, problemaPinNuevo, corsHeaders, json } from "../_shared/pin.ts";
 
 // Login por PIN hecho en el servidor. Desplegar con --no-verify-jwt (se usa
 // antes de tener sesión).
@@ -10,12 +10,15 @@ import { passwordV1, passwordV2, pinValido, corsHeaders, json } from "../_shared
 //   el navegador canjea con verifyOtp.
 // - Migración: si la contraseña está aún en el formato viejo (v1), se
 //   cambia a v2 en ese mismo login.
+// - PIN de 6 dígitos (23-dic): quien entra con el de 4, o con un PIN que le
+//   puso otro (pin_cambio_pendiente), debe mandar nuevoPin (6 dígitos) para
+//   recibir la sesión; sin él se responde debeCambiarPin y no hay sesión.
 const MAX_FALLOS_PERSONA = 5;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    const { profileId, pin } = await req.json();
+    const { profileId, pin, nuevoPin } = await req.json();
     if (typeof profileId !== "string" || !/^[0-9a-f-]{36}$/i.test(profileId) || !pinValido(pin)) return json({ ok: false, error: "Datos inválidos" }, 400);
 
     const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -57,6 +60,18 @@ Deno.serve(async (req) => {
     }
 
     await db.from("login_intentos").delete().eq("profile_id", profileId);
+
+    const { data: pendiente } = await db.from("pin_cambio_pendiente").select("profile_id").eq("profile_id", profileId).maybeSingle();
+    if (pin.length !== 6 || pendiente) {
+      if (nuevoPin === undefined || nuevoPin === null || nuevoPin === "") return json({ ok: false, debeCambiarPin: true, motivo: pin.length !== 6 ? "corto" : "puesto" });
+      const problema = problemaPinNuevo(nuevoPin) || (nuevoPin === pin ? "El código nuevo debe ser distinto del anterior." : "");
+      if (problema) return json({ ok: false, pinNuevoInvalido: problema });
+      const { error: eCambio } = await db.auth.admin.updateUserById(perfil!.id, { password: await passwordV2(key, nuevoPin) });
+      if (eCambio) return json({ ok: false, error: "No se pudo guardar el código nuevo" }, 500);
+      await db.rpc("borrar_password_legado", { p_user_id: perfil!.id });
+      await db.from("pin_cambio_pendiente").delete().eq("profile_id", profileId);
+    }
+
     const { data: link, error: linkError } = await db.auth.admin.generateLink({ type: "magiclink", email: perfil!.email });
     if (linkError || !link?.properties?.hashed_token) return json({ ok: false, error: "No se pudo crear la sesión" }, 500);
     return json({ ok: true, tokenHash: link.properties.hashed_token });

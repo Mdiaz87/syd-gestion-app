@@ -24,6 +24,8 @@ Deno.serve(async (req) => {
     if (!error) await db.rpc("borrar_password_legado", { p_user_id: destino.id }); // el PIN viejo deja de servir
     if (error) return json({ error: error.message }, 400);
     await db.from("login_intentos").delete().eq("profile_id", destino.id);
+    // PIN puesto por otro: la persona crea el suyo de 6 dígitos al entrar.
+    await db.from("pin_cambio_pendiente").upsert({ profile_id: destino.id, motivo: "reseteo" });
     return json({ pin });
   } catch (e) {
     return json({ error: String(e) }, 400);

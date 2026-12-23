@@ -88,10 +88,12 @@ export function shapeUsuario(profile){
 // ?login=v2 en la URL; el resto sigue con el login de siempre.
 // Devuelve { usuario } | { bloqueado, segundosRestantes } | { fallo: true } (PIN
 // incorrecto) | { error } (el servidor no respondió bien: se usa el login viejo).
-async function loginServidor(profile, pin){
-  const { data, error } = await supabase.functions.invoke('iniciar-sesion', { body: { profileId: profile.id, pin } });
+async function loginServidor(profile, pin, nuevoPin){
+  const { data, error } = await supabase.functions.invoke('iniciar-sesion', { body: { profileId: profile.id, pin, ...(nuevoPin ? { nuevoPin } : {}) } });
   if(error || !data){ console.error('Error en iniciar-sesion:', error); return { error: true }; }
   if(data.bloqueado) return { bloqueado: true, segundosRestantes: data.segundosRestantes };
+  if(data.debeCambiarPin) return { debeCambiarPin: true, motivo: data.motivo };
+  if(data.pinNuevoInvalido) return { pinNuevoInvalido: data.pinNuevoInvalido };
   if(data.error) return { error: true };
   if(!data.ok || !data.tokenHash) return { fallo: true };
   let r = await supabase.auth.verifyOtp({ token_hash: data.tokenHash, type: 'magiclink' });
@@ -106,10 +108,12 @@ async function loginServidor(profile, pin){
 // Login solo por servidor (Edge Function iniciar-sesion): bloqueo real de
 // intentos y contraseña con secreto del servidor. El login viejo directo
 // contra Supabase Auth se quitó (auditoría 17-dic): permitía adivinar PINs.
-export async function login(profile, pin){
-  const r = await loginServidor(profile, pin);
+// PIN de 6 dígitos (23-dic): con el PIN viejo de 4, o con uno puesto por otro,
+// responde { debeCambiarPin } y se vuelve a llamar con nuevoPin.
+export async function login(profile, pin, nuevoPin){
+  const r = await loginServidor(profile, pin, nuevoPin);
   if(r.usuario) return r.usuario;
-  if(r.bloqueado) return r;
+  if(r.bloqueado || r.debeCambiarPin || r.pinNuevoInvalido) return r;
   if(r.fallo) return null;
   return { errorServidor: true };
 }
@@ -122,9 +126,15 @@ export async function resetearPinDeOtro(targetId){
 }
 // El PIN nuevo lo procesa el servidor (Edge Function cambiar-pin): la
 // contraseña ya no se arma en el navegador.
+// Devuelve true, o el motivo si el servidor lo rechazó (ej. código muy fácil).
 export async function cambiarMiPin(nuevoPin){
   const { data, error } = await supabase.functions.invoke('cambiar-pin', { body: { pin: nuevoPin } });
-  if(error || !data?.ok){ console.error('Error cambiando código:', error || data?.error); return false; }
+  if(error || !data?.ok){
+    console.error('Error cambiando código:', error || data?.error);
+    let motivo = data?.error;
+    try { motivo = motivo || (await error?.context?.json())?.error; } catch { /* sin cuerpo */ }
+    return motivo || false;
+  }
   return true;
 }
 // Crear personas lo hace el servidor (Edge Function crear-usuario), solo para

@@ -1,4 +1,5 @@
-// Contraseña de Supabase Auth a partir del PIN de 4 dígitos.
+// Contraseña de Supabase Auth a partir del PIN (6 dígitos; los de 4 dígitos
+// solo sirven para entrar una vez y crear el de 6).
 // v2: HMAC con PIN_PEPPER (secreto del servidor) — sin él no se puede armar
 // la contraseña aunque se conozca el PIN y la clave del usuario, así que no
 // sirve probar PINs directo contra Supabase Auth.
@@ -13,9 +14,24 @@ export async function passwordV2(key: string, pin: string): Promise<string> {
 
 export const passwordV1 = (key: string, pin: string) => `syd-${key}-${pin}`;
 
-export const pinValido = (pin: unknown): pin is string => typeof pin === "string" && /^\d{4}$/.test(pin);
+// Para entrar: el PIN de 6 o, mientras se migra, el viejo de 4.
+export const pinValido = (pin: unknown): pin is string => typeof pin === "string" && /^(\d{4}|\d{6})$/.test(pin);
 
-export const genPin = () => String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+// PIN nuevo: 6 dígitos y que no sea fácil de adivinar. Devuelve el motivo o "".
+const FACILES = ["123456", "234567", "345678", "456789", "012345", "654321", "543210", "987654", "876543", "765432", "121212", "112233", "123123"];
+export function problemaPinNuevo(pin: unknown): string {
+  if (typeof pin !== "string" || !/^\d{6}$/.test(pin)) return "El código debe tener 6 números.";
+  if (/^(\d)\1{5}$/.test(pin) || FACILES.includes(pin)) return "Ese código es muy fácil de adivinar. Elige otro.";
+  return "";
+}
+
+// PIN puesto por el servidor (persona nueva o reseteo): 6 dígitos, no fácil.
+export function genPin(): string {
+  for (;;) {
+    const pin = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    if (!problemaPinNuevo(pin)) return pin;
+  }
+}
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
