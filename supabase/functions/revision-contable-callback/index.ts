@@ -1,14 +1,16 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { enviarACuentasPorPagar } from "../_shared/cxp.ts";
 
 // App administrativa (SYD Gestión) -> SYD: la llama Contabilidad cuando
 // aprueba o devuelve una cuenta en SU pantalla. Llamada servidor-a-servidor
 // (no viene de un navegador), así que no necesita CORS.
 //
-// Desde 2026-10-30 (pedido de Miguel): cuando Contabilidad aprueba, la cuenta
-// queda en "aprobado_contable" esperando las firmas de Gerencia en SYD Técnica
-// (aprobar-gerencia-tecnica: Susana -> Miguel; Icon Park: Carmen -> Susana ->
-// Miguel). Con la última firma se manda a Cuentas por Pagar de SYD Gestión,
-// donde vuelven a aprobar; Gestión avisa la decisión (aprobacion-gerencia-callback).
+// Aprobación única (Miguel, 26-dic): cuando Contabilidad aprueba, la cuenta
+// queda en "aprobado_contable" y se manda de una vez a Cuentas por Pagar de SYD
+// Gestión, con todo el detalle. Susana y Miguel (en Icon Park, Carmen primero)
+// aprueban una sola vez allá; ya no firman aquí. Gestión avisa la decisión
+// (aprobacion-gerencia-callback). Si el envío falla, un Directivo lo reintenta
+// con «Enviar a Gestión» (enviar-a-gerencia).
 
 Deno.serve(async (req) => {
   try {
@@ -49,7 +51,7 @@ Deno.serve(async (req) => {
       if (cuenta.estado === nuevoEstado) return new Response(JSON.stringify({ ok: true, nota: "Ya estaba así." }), { status: 200 });
       return new Response(JSON.stringify({ ok: false, error: `La cuenta ${cuentaId} ya está "${cuenta.estado}"; no se cambia.` }), { status: 409 });
     }
-    const accion = decision === "aprobado" ? "Aprobado por Contabilidad -- pendiente de firma de Gerencia en SYD Técnica" : "Devuelto por Contabilidad";
+    const accion = decision === "aprobado" ? "Aprobado por Contabilidad -- pasa a la aprobación de Gerencia en SYD Gestión" : "Devuelto por Contabilidad";
     const detalleHistorial = decision === "devuelto"
       ? motivo
       : (valorFinalPagar != null ? `Valor final a pagar: ${valorFinalPagar}${retencion ? ` (retención: ${retencion})` : ""}` : null);
@@ -70,6 +72,21 @@ Deno.serve(async (req) => {
     update.aprobacion_cxp_error = null;
 
     { const { error: eUpd } = await supabase.from("cuentas_cobro").update(update).eq("id", cuentaId).eq("estado", "pendiente_contable"); if (eUpd) throw new Error(`No se pudo guardar la cuenta ${cuentaId}: ${eUpd.message}`); }
+
+    if (decision === "aprobado") {
+      // Directo a Cuentas por Pagar de SYD Gestión. Si falla, queda marcado
+      // (aprobacion_cxp_estado = "error") y Contabilidad no se entera de un
+      // error ajeno: su aprobación ya quedó guardada.
+      const { data: completa } = await supabase.from("cuentas_cobro").select("*").eq("id", cuentaId).single();
+      if (completa) {
+        const envio = await enviarACuentasPorPagar(supabase, completa);
+        if (envio.ok) {
+          await supabase.from("cuentas_cobro").update({
+            historial: [...(completa.historial || []), { accion: "Enviado a Cuentas por Pagar de SYD Gestión", por: "Sistema", fecha: new Date().toISOString() }],
+          }).eq("id", cuentaId);
+        }
+      }
+    }
 
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   } catch (e) {

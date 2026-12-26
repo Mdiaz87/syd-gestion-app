@@ -448,9 +448,11 @@ const cadenaDe = (aprobadores, project) => {
 };
 const firmasDe = (cuenta) => Array.isArray(cuenta.aprobaciones_gerencia) ? cuenta.aprobaciones_gerencia : [];
 const enGestion = (cuenta) => cuenta.estado === "aprobado_contable" && cuenta.aprobacion_cxp_estado === "enviado";
-// A quién le toca firmar (null si no está esperando firma aquí).
-const turnoDe = (cuenta, cadena) =>
-  cuenta.estado === "aprobado_contable" && !enGestion(cuenta) ? (cadena[firmasDe(cuenta).length] || null) : null;
+// Aprobación única (Miguel, 26-dic): Susana y Miguel ya no firman aquí; aprueban
+// una sola vez en la Bandeja de aprobación de SYD Gestión, que ahora recibe todo
+// el detalle. Después de Contabilidad la cuenta va directo a Gestión, así que en
+// Técnica ya nunca le toca firmar a nadie.
+const turnoDe = () => null;
 
 // Recorrido completo del pago: quién aprobó, en quién va y quién falta.
 // Contabilidad y Cuentas por pagar viven en SYD Gestión, que avisa cada paso en
@@ -478,8 +480,9 @@ function recorridoDe(cuenta, cadena) {
   const enContabilidad = !aprobada && cuenta.estado === "pendiente_contable";
   const enviada = enGestion(cuenta);
   const enFirmas = !aprobada && cuenta.estado === "aprobado_contable" && !enviada;
-  // Con todas las firmas pero sin llegar a SYD Gestión (falló el envío): el siguiente paso es Cuentas por pagar.
-  const enCxp = !aprobada && (enviada || (enFirmas && cadena.length > 0 && firmas.length >= cadena.length));
+  // Aprobada por Contabilidad: el siguiente paso es Cuentas por pagar en SYD Gestión
+  // (aunque el envío haya fallado; un Directivo lo reintenta con «Enviar a Gestión»).
+  const enCxp = !aprobada && (enviada || enFirmas);
   const aprobContable = [...historial].reverse().find(h => (h.accion || "").startsWith("Aprobado por Contabilidad"));
   const pasos = [];
 
@@ -498,18 +501,10 @@ function recorridoDe(cuenta, cadena) {
     pasos.push({ nombre: "Contabilidad", estado: enContabilidad ? "turno" : "ok", fecha: aprobContable?.fecha, detalle: aprobContable?.por ? `Contabilidad: ${aprobContable.por}` : null });
   }
 
-  if (enCxp || aprobada) {
-    // En SYD Gestión vuelven a aprobar las mismas personas: las firmas de aquí van en un solo paso.
+  // Cuentas viejas que alcanzaron a firmarse aquí antes del 26-dic: esas firmas van en un solo paso.
+  if (firmas.length) {
     const nombres = firmas.map(f => `${f.nombre} (${fechaCorta(f.fecha)})`).join(", ");
-    pasos.push({ nombre: "Firmas SYD Técnica", estado: "ok", fecha: firmas[firmas.length - 1]?.fecha, detalle: nombres ? `Firmas SYD Técnica: ${nombres}` : null });
-  } else if (cadena.length) {
-    cadena.forEach((a, i) => pasos.push({
-      nombre: a.nombre || "Gerencia",
-      estado: !enFirmas ? "falta" : i < firmas.length ? "ok" : i === firmas.length ? "turno" : "falta",
-      fecha: firmas[i]?.fecha,
-    }));
-  } else {
-    pasos.push({ nombre: "Gerencia", estado: enFirmas ? "turno" : "falta" });
+    pasos.push({ nombre: "Firmas SYD Técnica", estado: "ok", fecha: firmas[firmas.length - 1]?.fecha, detalle: `Firmas SYD Técnica: ${nombres}` });
   }
 
   const comite = Array.isArray(avance.cuentas_por_pagar) ? [...avance.cuentas_por_pagar].sort((a, b) => a.orden - b.orden) : [];
@@ -798,14 +793,13 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
   const recorridos = useMemo(() => new Map(cuentas.map(c => [c.id, recorridoDe(c, cadenaDe(aprobadores, c.project))])), [cuentas, aprobadores]);
   const responsables = useMemo(() => [...new Set([...recorridos.values()].map(r => r.va).filter(Boolean))].sort(), [recorridos]);
 
-  // Cuentas donde le toca firmar a este usuario, y las que ya tienen todas las
-  // firmas pero no llegaron a SYD Gestión (falló el envío).
+  // Cuentas donde le toca firmar a este usuario (ya ninguna, ver turnoDe), y las
+  // aprobadas por Contabilidad que no llegaron a SYD Gestión (falló el envío).
   const pendientesDeMiFirma = useMemo(() =>
     cuentas.filter(c => turnoDe(c, cadenaDe(aprobadores, c.project))?.profile_id === usuario.id),
     [cuentas, aprobadores, usuario]);
   const sinEnviarAGerencia = useMemo(() =>
-    usuario.rol === "Directivo" ? cuentas.filter(c => c.estado === "aprobado_contable" && !enGestion(c) && aprobadores.length
-      && firmasDe(c).length >= cadenaDe(aprobadores, c.project).length) : [],
+    usuario.rol === "Directivo" ? cuentas.filter(c => c.estado === "aprobado_contable" && !enGestion(c)) : [],
     [cuentas, aprobadores, usuario]);
 
   const filtradas = useMemo(() => {
@@ -827,7 +821,7 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
   useEffect(() => { setVisibleCount(25); }, [search, fProyecto, fVa, quickFilter]);
 
   const reenviarAGerencia = async (id) => {
-    setAviso("Enviando a aprobación de Gerencia...");
+    setAviso("Enviando a la aprobación de SYD Gestión...");
     const ok = await enviarAGerencia(id);
     onRefresh();
     setAviso(ok ? "✅ Enviada a Cuentas por Pagar de SYD Gestión." : "⚠️ No se pudo enviar. Intenta de nuevo en unos minutos.");
@@ -930,7 +924,7 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
 
       {sinEnviarAGerencia.length > 0 && (
         <div style={{ background: C.warn + "10", border: `1px solid ${C.warn}`, borderRadius: 12, padding: 14, marginBottom: 16 }}>
-          <div style={{ color: C.warn, fontWeight: 700, fontSize: 13, marginBottom: 4 }}>📤 Firmadas por Gerencia, sin llegar a SYD Gestión ({sinEnviarAGerencia.length})</div>
+          <div style={{ color: C.warn, fontWeight: 700, fontSize: 13, marginBottom: 4 }}>📤 Aprobadas por Contabilidad, sin llegar a SYD Gestión ({sinEnviarAGerencia.length})</div>
           <div style={{ color: C.muted, fontSize: 12, marginBottom: 10 }}>Falló el envío a Cuentas por Pagar. Reintenta.</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {sinEnviarAGerencia.map(c => (
@@ -938,7 +932,7 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
                 <div style={{ fontSize: 13 }}>
                   <b style={{ color: C.blue }}>{c.project}</b> · {c.proveedor} · <span style={{ color: C.muted }}>{c.concepto}</span> · <span style={{ fontWeight: 700 }}>{fmt(c.valor_final_pagar ?? c.valor)}</span>
                 </div>
-                <button onClick={() => reenviarAGerencia(c.id)} title={c.aprobacion_cxp_error || ""} style={{ ...BTN_SM, color: C.blueMid, borderColor: C.blueMid }}>📤 Enviar a Gerencia</button>
+                <button onClick={() => reenviarAGerencia(c.id)} title={c.aprobacion_cxp_error || ""} style={{ ...BTN_SM, color: C.blueMid, borderColor: C.blueMid }}>📤 Enviar a Gestión</button>
               </div>
             ))}
           </div>
@@ -960,7 +954,7 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
         {[
           { key: "", label: "Todas" },
-          { key: "pendientes_mias", label: "En aprobación de Gerencia" },
+          { key: "pendientes_mias", label: "En aprobación de Gerencia (Gestión)" },
           { key: "revision_contable", label: "En revisión contable" },
           { key: "aprobadas", label: "Aprobadas" },
           { key: "por_pagar", label: "⏳ Por pagar" },
@@ -1053,7 +1047,7 @@ export function CuentasCobro({ cuentas, usuario, onRefresh }) {
                             <button onClick={() => setFirmando(c)} style={{ ...BTN_SM, color: C.green, borderColor: C.green, fontWeight: 700 }}>✍️ Revisar</button>
                           )}
                           {sinEnviarAGerencia.some(x => x.id === c.id) && (
-                            <button onClick={() => reenviarAGerencia(c.id)} title={c.aprobacion_cxp_error || "Reintentar envío a Cuentas por Pagar de SYD Gestión"} style={{ ...BTN_SM, color: C.danger, borderColor: C.danger }}>📤 Enviar a Gerencia</button>
+                            <button onClick={() => reenviarAGerencia(c.id)} title={c.aprobacion_cxp_error || "Reintentar envío a Cuentas por Pagar de SYD Gestión"} style={{ ...BTN_SM, color: C.danger, borderColor: C.danger }}>📤 Enviar a Gestión</button>
                           )}
                           {usuario.rol === "Directivo" && c.estado === "pendiente_contable" && c.revision_contable_estado === "error" && (
                             <button onClick={() => reintentarRevisionContable(c.id)} title={c.revision_contable_error || "Falló el envío a revisión contable"} style={{ ...BTN_SM, color: C.danger, borderColor: C.danger }}>🔁 Rev. contable</button>

@@ -15,6 +15,10 @@ Deno.serve(async (req) => {
     const { data: { user } } = await comoUsuario.auth.getUser();
     if (!user) return json({ ok: false, error: "No autenticado" }, 401);
 
+    // Aprobación única (26-dic): ya no se firma en Técnica; Susana y Miguel
+    // aprueban una sola vez en la Bandeja de aprobación de SYD Gestión.
+    return json({ ok: false, error: "Ya no se firma en SYD Técnica: la aprobación de Gerencia se hace una sola vez en SYD Gestión (Bandeja de aprobación)." }, 410);
+    // deno-lint-ignore no-unreachable
     const { cuentaId, decision, motivo } = await req.json();
     if (!cuentaId || !["aprobar", "devolver", "rechazar"].includes(decision)) return json({ ok: false, error: "Datos inválidos" }, 400);
     if (decision !== "aprobar" && !String(motivo || "").trim()) return json({ ok: false, error: "Falta el motivo" }, 400);

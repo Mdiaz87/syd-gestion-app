@@ -15,6 +15,15 @@ export const RESPONSABLES_CONTABLES: Record<string, { auxiliar: string; correo: 
 export async function enviarACuentasPorPagar(supabase: any, cuenta: any): Promise<{ ok: boolean; error?: string }> {
   const responsable = RESPONSABLES_CONTABLES[cuenta.project] || null;
   try {
+    // Nombre de la actividad del presupuesto a la que se carga (partida_linaje
+    // es el id estable de la actividad entre versiones del presupuesto).
+    let partida: string | null = null;
+    if (cuenta.partida_linaje) {
+      const { data: ps } = await supabase.from("partidas").select("nombre, presupuestos!inner(estado)").eq("linaje", cuenta.partida_linaje).limit(5);
+      // deno-lint-ignore no-explicit-any
+      const vigente = (ps || []).find((p: any) => p.presupuestos?.estado === "vigente") || (ps || [])[0];
+      partida = vigente?.nombre || null;
+    }
     const resp = await fetch(Deno.env.get("APROBACION_CXP_WEBHOOK_URL")!, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-webhook-secret": Deno.env.get("APROBACION_CXP_WEBHOOK_SECRET")! },
@@ -30,6 +39,28 @@ export async function enviarACuentasPorPagar(supabase: any, cuenta: any): Promis
         auxiliarContable: responsable?.auxiliar || null,
         correoRevisor: responsable?.correo || null,
         soportes: Array.isArray(cuenta.soportes) ? cuenta.soportes : [],
+        // Aprobación única (26-dic): Susana y Miguel aprueban solo en Gestión,
+        // así que allá debe llegar todo lo que antes veían aquí al firmar.
+        detalleTecnica: {
+          proyecto: cuenta.project || null,
+          empresa: cuenta.empresa || null,
+          proveedor: cuenta.proveedor || null,
+          categoria: cuenta.categoria || null,
+          subcategoria: cuenta.subcategoria || null,
+          cantidad: cuenta.cantidad ?? null,
+          unidad: cuenta.unidad || null,
+          valorRegistrado: cuenta.valor ?? null,
+          retencion: cuenta.retencion ?? null,
+          valorFinal: cuenta.valor_final_pagar ?? cuenta.valor ?? null,
+          observaciones: cuenta.observaciones || null,
+          registradoPor: cuenta.autor || null,
+          creada: cuenta.created_at || null,
+          linkSoporte: cuenta.link_soporte || null,
+          tipoSoporte: cuenta.tipo_soporte || null,
+          partida,
+          historial: Array.isArray(cuenta.historial) ? cuenta.historial : [],
+          firmasTecnica: Array.isArray(cuenta.aprobaciones_gerencia) ? cuenta.aprobaciones_gerencia : [],
+        },
       }),
     });
     if (!resp.ok) {
